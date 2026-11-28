@@ -15,6 +15,7 @@
 npm run db:up                         # PostgreSQL trong Docker
 npm run install:all
 cd server && npx prisma migrate deploy && npm run db:seed && cd ..
+# Khi nâng cấp từ bản cũ đã có hồ sơ: cd server && npx tsx prisma/backfill-documents.ts
 npm run dev:server                    # API: http://localhost:4000
 npm run dev:web                       # Web: http://localhost:5173
 ```

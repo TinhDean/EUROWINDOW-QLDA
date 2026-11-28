@@ -80,6 +80,12 @@ function overdueWhere(project: { signWaitDays: number | null; approvalWaitDays: 
   return or.length ? { OR: or } : { id: '__none__' };
 }
 
+/** Có bản hiệu lực và đang xử lý một revision mới hơn. */
+const revisingWhere: Prisma.DocumentWhereInput = {
+  currentVersionId: { not: null },
+  latestStatus: { in: ['UNSIGNED', 'SIGNED', 'SUBMITTED', 'REJECTED'] },
+};
+
 export function documentWhere(req: Request): Prisma.DocumentWhereInput {
   const project = req.ctx!.project;
   const search = q(req, 'search');
@@ -97,8 +103,11 @@ export function documentWhere(req: Request): Prisma.DocumentWhereInput {
     ...(q(req, 'typeId') ? { typeId: q(req, 'typeId') } : {}),
     ...(q(req, 'workItemId') ? { workItemId: q(req, 'workItemId') } : {}),
     ...(status ? { latestStatus: status as DocumentStatus } : {}),
-    ...(group ? { latestStatus: 'APPROVED', latestGroup: group as ApprovalGroup } : {}),
+    // Mã duyệt lọc theo revision hiệu lực (bản đang dùng được cho thi công)
+    ...(group ? { currentGroup: group as ApprovalGroup } : {}),
     ...(q(req, 'effective') === 'true' ? { currentVersionId: { not: null } } : {}),
+    ...(q(req, 'effective') === 'false' ? { currentVersionId: null } : {}),
+    ...(q(req, 'revising') === 'true' ? revisingWhere : {}),
     ...(q(req, 'ownerId') ? { ownerId: q(req, 'ownerId') } : {}),
     ...(and.length ? { AND: and } : {}),
   };
@@ -120,18 +129,24 @@ documentsRouter.get('/documents', async (req, res) => {
   });
 });
 
-/** Thống kê hồ sơ cho Dashboard (mục 8). */
+/**
+ * Thống kê hồ sơ cho Dashboard (mục 8). Mỗi hồ sơ rơi vào đúng một nhóm:
+ *  - có revision hiệu lực → Đã ký duyệt A hoặc B (theo bản hiệu lực);
+ *  - chưa có revision hiệu lực → theo trạng thái revision mới nhất.
+ * "Đang lập revision mới" là chỉ số phụ: có bản hiệu lực và đang xử lý revision mới hơn.
+ */
 export async function documentStats(projectId: string, project: { signWaitDays: number | null; approvalWaitDays: number | null }) {
   const base: Prisma.DocumentWhereInput = { projectId, voidedAt: null };
-  const [byStatus, approvedA, approvedB, overdue] = await Promise.all([
-    prisma.document.groupBy({ by: ['latestStatus'], where: base, _count: true }),
-    prisma.document.count({ where: { ...base, latestStatus: 'APPROVED', latestGroup: 'APPROVED' } }),
-    prisma.document.count({ where: { ...base, latestStatus: 'APPROVED', latestGroup: 'APPROVED_WITH_COMMENTS' } }),
+  const [byStatus, approvedA, approvedB, revising, overdue, total] = await Promise.all([
+    prisma.document.groupBy({ by: ['latestStatus'], where: { ...base, currentVersionId: null }, _count: true }),
+    prisma.document.count({ where: { ...base, currentGroup: 'APPROVED' } }),
+    prisma.document.count({ where: { ...base, currentGroup: 'APPROVED_WITH_COMMENTS' } }),
+    prisma.document.count({ where: { ...base, ...revisingWhere } }),
     prisma.document.count({ where: { ...base, ...overdueWhere(project) } }),
+    prisma.document.count({ where: base }),
   ]);
   const s = Object.fromEntries(byStatus.map((r) => [r.latestStatus ?? 'NONE', r._count]));
-  const total = byStatus.reduce((a, r) => a + r._count, 0);
-  return { total, byStatus: s, approvedA, approvedB, overdue };
+  return { total, byStatus: s, approvedA, approvedB, revising, overdue };
 }
 
 /** Danh sách revision Đã ký duyệt để phiếu nghiệm thu chọn (giai đoạn 3–4). */
@@ -274,9 +289,12 @@ documentsRouter.put('/documents/:id', requirePerm('DOCUMENT_EDIT'), async (req, 
   const before = await prisma.document.findFirst({ where: { id, projectId: req.ctx!.project.id, voidedAt: null }, include: { scopes: true } });
   if (!before) throw notFound();
   await validateDocRefs(req, data);
-  if (data.code && data.code.toUpperCase() !== before.code) {
+  const changesCode = data.code !== undefined && data.code.toUpperCase() !== before.code;
+  const changesType = data.typeId !== undefined && data.typeId !== before.typeId;
+  if (changesCode || changesType) {
+    // Mã và loại hồ sơ quyết định hồ sơ được tham chiếu ở đâu — khoá khi đã ký
     const signed = await prisma.documentVersion.count({ where: { documentId: id, status: { not: 'UNSIGNED' } } });
-    if (signed > 0) throw conflict('Hồ sơ đã ký, không được đổi mã hồ sơ');
+    if (signed > 0) throw conflict(`Hồ sơ đã ký, không được đổi ${changesCode ? 'mã hồ sơ' : 'loại hồ sơ'}`);
   }
   const { scopes, ...rest } = data;
   const doc = await prisma.$transaction(async (tx) => {
@@ -406,21 +424,52 @@ const transitionSchema = z.object({
   confirm: z.boolean().optional(),
 });
 
-const FILE_KIND: Record<DocumentAction, string> = { SIGN: 'SIGNED', SUBMIT: 'OTHER', APPROVE: 'APPROVED', REJECT: 'COMMENT', VOID: 'OTHER', CORRECT: 'OTHER' };
+/**
+ * Ghi file vào kho TRƯỚC khi mở transaction (không giữ transaction trong lúc ghi đĩa);
+ * nếu transaction lỗi thì gọi removeStored để không để lại file mồ côi.
+ */
+async function storeFiles(files: Express.Multer.File[]) {
+  const out: { file: Express.Multer.File; key: string }[] = [];
+  try {
+    for (const file of files) out.push({ file, key: await storage.put(file.buffer, file.originalname) });
+  } catch (e) {
+    await removeStored(out);
+    throw e;
+  }
+  return out;
+}
 
-documentsRouter.post('/document-versions/:vid/transition', upload.array('files', 10), async (req, res) => {
+async function removeStored(stored: { key: string }[]) {
+  await Promise.all(stored.map((s) => storage.remove(s.key).catch(() => undefined)));
+}
+
+/** Đọc dữ liệu JSON gửi kèm file (trường "payload" của multipart) hoặc body JSON thường. */
+function parsePayload(req: Request): unknown {
+  if (typeof req.body?.payload !== 'string') return req.body;
+  try {
+    return JSON.parse(req.body.payload);
+  } catch {
+    throw badRequest('Dữ liệu gửi lên không phải JSON hợp lệ');
+  }
+}
+
+/**
+ * Chặn sớm trước khi nhận file: người không có quyền chuyển trạng thái nào thì không được tải file lên server.
+ * Quyền cụ thể theo từng thao tác vẫn được kiểm tra lại sau khi đọc payload.
+ */
+function requireAnyTransitionPermission(req: Request, _res: unknown, next: () => void) {
+  const ctx = req.ctx!;
+  if (!(['DOCUMENT_EDIT', 'DOCUMENT_SIGN', 'VOID_SIGNED', 'STATUS_CORRECTION'] as const).some((a) => ctx.can(a))) throw forbidden();
+  next();
+}
+
+const FILE_KIND: Record<DocumentAction, string> ={ SIGN: 'SIGNED', SUBMIT: 'OTHER', APPROVE: 'APPROVED', REJECT: 'COMMENT', VOID: 'OTHER', CORRECT: 'OTHER' };
+
+documentsRouter.post('/document-versions/:vid/transition', requireAnyTransitionPermission, upload.array('files', 10), async (req, res) => {
   const vid = param(req, 'vid');
   const ctx = req.ctx!;
   const projectId = ctx.project.id;
-  let raw: unknown = req.body;
-  if (typeof req.body?.payload === 'string') {
-    try {
-      raw = JSON.parse(req.body.payload);
-    } catch {
-      throw badRequest('payload không phải JSON hợp lệ');
-    }
-  }
-  const input = transitionSchema.parse(raw);
+  const input = transitionSchema.parse(parsePayload(req));
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   for (const f of files) {
     if (!ALLOWED_EXT.has(path.extname(f.originalname).toLowerCase()) || !ALLOWED_MIME.has(f.mimetype)) throw badRequest(`Định dạng không được hỗ trợ: ${f.originalname}`);
@@ -455,10 +504,23 @@ documentsRouter.post('/document-versions/:vid/transition', upload.array('files',
   });
   if (missing.length) throw blocked('Chưa đủ điều kiện chuyển trạng thái', missing);
 
-  // Sửa nhầm Đã ký duyệt: không được khi đã có revision mới hơn còn hiệu lực xử lý
-  if (action === 'CORRECT' && v.status === 'APPROVED') {
-    const newer = await prisma.documentVersion.count({ where: { documentId: v.documentId, revisionIndex: { gt: v.revisionIndex }, status: { not: 'VOIDED' } } });
-    if (newer > 0) throw blocked('Đã có revision mới hơn', [{ code: 'newerRevision', message: 'Huỷ revision mới hơn trước khi sửa nhầm trạng thái của revision này' }]);
+  // Đã có revision mới hơn (chưa huỷ) thì revision này đã "đóng":
+  //  - không sửa nhầm (tránh mở lại revision cũ song song với revision mới);
+  //  - không ghi nhận duyệt (revision cũ không được thay thế revision mới hơn).
+  if (action === 'CORRECT' || action === 'APPROVE') {
+    const newer = await prisma.documentVersion.findFirst({
+      where: { documentId: v.documentId, revisionIndex: { gt: v.revisionIndex }, status: { not: 'VOIDED' } },
+      orderBy: { revisionIndex: 'desc' },
+    });
+    if (newer) {
+      throw blocked('Đã có revision mới hơn', [
+        {
+          code: 'newerRevision',
+          message: `Đã có Rev.${newer.revision} (${STATUS_LABEL[newer.status]}). Huỷ revision mới hơn trước khi ${action === 'CORRECT' ? 'sửa nhầm' : 'ghi nhận duyệt'} Rev.${v.revision}`,
+          link: `/documents/${v.documentId}`,
+        },
+      ]);
+    }
   }
 
   // Huỷ revision đang được phiếu tham chiếu → cảnh báo danh sách phiếu bị ảnh hưởng
@@ -470,19 +532,25 @@ documentsRouter.post('/document-versions/:vid/transition', upload.array('files',
   }
 
   const userId = req.user!.id;
-  const result = await prisma.$transaction(async (tx) => {
+  const stored = await storeFiles(files);
+  const result = await prisma
+    .$transaction(async (tx) => {
+    const now = new Date();
+    // Khoá lạc quan: chỉ chuyển khi trạng thái vẫn đúng như lúc kiểm tra.
+    // Yêu cầu gửi trùng / hai người thao tác cùng lúc → yêu cầu sau bị từ chối, không ghi hai lần.
+    const guard = await tx.documentVersion.updateMany({ where: { id: vid, status: v.status }, data: { status: to, statusAt: now, updatedById: userId } });
+    if (guard.count === 0) throw conflict('Revision vừa được người khác cập nhật. Vui lòng tải lại trang để xem trạng thái mới nhất.');
+
     const attachments = [];
-    for (const f of files) {
-      const key = await storage.put(f.buffer, f.originalname);
+    for (const s of stored) {
       attachments.push(
         await tx.attachment.create({
-          data: { projectId, entityType: 'document_version', entityId: vid, kind: FILE_KIND[action], fileName: f.originalname, mimeType: f.mimetype, size: f.size, storageKey: key, createdById: userId },
+          data: { projectId, entityType: 'document_version', entityId: vid, kind: FILE_KIND[action], fileName: s.file.originalname, mimeType: s.file.mimetype, size: s.file.size, storageKey: s.key, createdById: userId },
         }),
       );
     }
     const firstFile = attachments[0]?.id ?? null;
-    const now = new Date();
-    const data: Prisma.DocumentVersionUpdateInput = { status: to, statusAt: now, updatedById: userId };
+    const data: Prisma.DocumentVersionUpdateInput = { updatedById: userId };
     let note: string | null = null;
 
     switch (action) {
@@ -543,8 +611,22 @@ documentsRouter.post('/document-versions/:vid/transition', upload.array('files',
         break;
       case 'CORRECT':
         note = `Sửa nhầm: ${input.reason}`;
-        if (v.status === 'APPROVED' || v.status === 'REJECTED') {
-          Object.assign(data, { approvalCode: { disconnect: true }, approvalGroup: null, responseStatus: 'Chờ phản hồi' });
+        // Xoá dữ liệu của bước bị lùi để không hiển thị như còn hiệu lực; giá trị cũ vẫn nằm trong lịch sử/nhật ký.
+        if (v.status === 'SIGNED') {
+          Object.assign(data, { signedAt: null, signerName: null, signerRole: null });
+          await tx.signature.updateMany({
+            where: { entityType: 'document_version', entityId: vid, voidedAt: null },
+            data: { voidedAt: now, voidReason: `Sửa nhầm trạng thái: ${input.reason}` },
+          });
+        }
+        if (v.status === 'SUBMITTED') {
+          Object.assign(data, { submittedAt: null, submittedTo: null, submittedByName: null, submittedVersion: null, transmittalNo: null, responseStatus: null });
+        }
+        if (v.status === 'APPROVED') {
+          Object.assign(data, { approvalCode: { disconnect: true }, approvalGroup: null, approvedAt: null, approverName: null, approvalComments: null, responseStatus: 'Chờ phản hồi' });
+        }
+        if (v.status === 'REJECTED') {
+          Object.assign(data, { approvalCode: { disconnect: true }, approvalGroup: null, rejectedAt: null, rejectedByName: null, rejectionNote: null, responseStatus: 'Chờ phản hồi' });
         }
         break;
     }
@@ -559,7 +641,8 @@ documentsRouter.post('/document-versions/:vid/transition', upload.array('files',
     const affected: string[] = [];
     // Ngoại lệ tự động duy nhất: revision cũ Đã ký duyệt → Đã thay thế
     if (action === 'APPROVE') {
-      const olds = await tx.documentVersion.findMany({ where: { documentId: v.documentId, status: 'APPROVED', id: { not: vid } } });
+      // Chỉ thay thế revision CŨ hơn — không bao giờ thay thế revision mới hơn
+      const olds = await tx.documentVersion.findMany({ where: { documentId: v.documentId, status: 'APPROVED', revisionIndex: { lt: v.revisionIndex } } });
       for (const o of olds) {
         await tx.documentVersion.update({ where: { id: o.id }, data: { status: 'SUPERSEDED', statusAt: now, supersededById: vid, supersededAt: now } });
         await tx.approvalHistory.create({
@@ -615,13 +698,18 @@ documentsRouter.post('/document-versions/:vid/transition', upload.array('files',
         entityType: 'document_version',
         entityId: vid,
         summary: `${v.document.code} Rev.${v.revision}: ${STATUS_LABEL[v.status]} → ${STATUS_LABEL[to]}${action === 'CORRECT' ? ' (sửa nhầm)' : ''}`,
-        before: { status: v.status },
+        // Sửa nhầm: lưu toàn bộ giá trị trước khi xoá để truy xuất được
+        before: action === 'CORRECT' ? { ...v, document: undefined } : { status: v.status },
         after: { status: to, ...input },
       },
       tx,
     );
     return { version: updated, superseded: affected };
-  });
+    })
+    .catch(async (e) => {
+      await removeStored(stored);
+      throw e;
+    });
   res.json(result);
 });
 
@@ -640,20 +728,21 @@ const signatureSchema = z.object({
 documentsRouter.post('/document-versions/:vid/signatures', requirePerm('DOCUMENT_SIGN'), upload.single('file'), async (req, res) => {
   const vid = param(req, 'vid');
   const projectId = req.ctx!.project.id;
-  const raw = typeof req.body?.payload === 'string' ? JSON.parse(req.body.payload) : req.body;
-  const data = signatureSchema.parse(raw);
+  const data = signatureSchema.parse(parsePayload(req));
   if (!data.signedAt) throw badRequest('Nhập ngày ký');
   const v = await prisma.documentVersion.findFirst({ where: { id: vid, projectId }, include: { document: true } });
   if (!v) throw notFound();
+  if (v.document.voidedAt) throw conflict('Hồ sơ đã bị huỷ');
   if (['UNSIGNED', 'VOIDED', 'SUPERSEDED'].includes(v.status)) throw conflict('Chỉ bổ sung chữ ký cho revision đã ký và còn hiệu lực xử lý');
+  const f = req.file;
+  if (f && (!ALLOWED_EXT.has(path.extname(f.originalname).toLowerCase()) || !ALLOWED_MIME.has(f.mimetype))) throw badRequest('Định dạng file không được hỗ trợ');
+  const stored = await storeFiles(f ? [f] : []);
   const sig = await prisma.$transaction(async (tx) => {
     let attachmentId: string | null = null;
-    if (req.file) {
-      const f = req.file;
-      if (!ALLOWED_EXT.has(path.extname(f.originalname).toLowerCase()) || !ALLOWED_MIME.has(f.mimetype)) throw badRequest('Định dạng file không được hỗ trợ');
-      const key = await storage.put(f.buffer, f.originalname);
+    if (stored[0]) {
+      const s = stored[0];
       attachmentId = (
-        await tx.attachment.create({ data: { projectId, entityType: 'document_version', entityId: vid, kind: 'SIGNED', fileName: f.originalname, mimeType: f.mimetype, size: f.size, storageKey: key, createdById: req.user!.id } })
+        await tx.attachment.create({ data: { projectId, entityType: 'document_version', entityId: vid, kind: 'SIGNED', fileName: s.file.originalname, mimeType: s.file.mimetype, size: s.file.size, storageKey: s.key, createdById: req.user!.id } })
       ).id;
     }
     const s = await tx.signature.create({
@@ -661,6 +750,9 @@ documentsRouter.post('/document-versions/:vid/signatures', requirePerm('DOCUMENT
     });
     await logActivity(req, { action: 'SIGN', entityType: 'document_version', entityId: vid, summary: `Ghi nhận chữ ký ${data.signerName} (${SIGN_ROLES[data.signRole] ?? data.signRole}) cho ${v.document.code} Rev.${v.revision}`, after: data }, tx);
     return s;
+  }).catch(async (e) => {
+    await removeStored(stored);
+    throw e;
   });
   res.status(201).json(sig);
 });

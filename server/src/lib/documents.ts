@@ -43,6 +43,8 @@ export async function syncDocument(tx: Tx, documentId: string) {
       latestStatusAt: latest?.statusAt ?? null,
       latestGroup: latest?.approvalGroup ?? null,
       currentVersionId: current?.id ?? null,
+      currentRevision: current?.revision ?? null,
+      currentGroup: current?.approvalGroup ?? null,
     },
   });
 }

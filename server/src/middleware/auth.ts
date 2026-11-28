@@ -59,6 +59,8 @@ export function requireSystemAdmin(req: Request, _res: Response, next: NextFunct
 export async function loadProjectCtx(user: AuthUser, projectId: string): Promise<ProjectCtx> {
   const project = await prisma.project.findUnique({ where: { id: projectId } });
   if (!project) throw notFound('Không tìm thấy dự án');
+  // Dự án đã huỷ: ẩn với mọi người, chỉ Admin hệ thống còn truy cập để tra cứu / khôi phục
+  if (project.voidedAt && !user.isAdmin) throw notFound('Không tìm thấy dự án');
   const member = await prisma.projectMember.findUnique({
     where: { projectId_userId: { projectId, userId: user.id } },
   });

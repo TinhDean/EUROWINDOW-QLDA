@@ -5,7 +5,7 @@ import { prisma } from '../db.js';
 import { requirePerm } from '../middleware/auth.js';
 import { logActivity } from '../lib/audit.js';
 import { param, q } from '../lib/http.js';
-import { badRequest, forbidden, notFound } from '../lib/errors.js';
+import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { ALLOWED_EXT, ALLOWED_MIME, storage } from '../lib/storage.js';
 import { memoryUpload } from '../lib/upload.js';
 
@@ -42,6 +42,17 @@ attachmentsRouter.post('/attachments', requirePerm('UPLOAD'), upload.array('file
   const meta = metaSchema.parse(req.body);
   const projectId = req.ctx!.project.id;
   await assertEntityInProject(projectId, meta.entityType, meta.entityId);
+  // "Bản đã ký" / "Bản đã duyệt" / "File nhập" chỉ sinh ra từ đúng bước nghiệp vụ, không tải lên tuỳ ý
+  const workflowKinds = meta.entityType === 'document_version' ? ['SIGNED', 'APPROVED', 'COMMENT', 'IMPORT'] : ['SIGNED', 'APPROVED', 'IMPORT'];
+  if (workflowKinds.includes(meta.kind)) {
+    throw badRequest('Loại file này chỉ được đính kèm khi ghi nhận ký / ký duyệt, không tải lên riêng');
+  }
+  if (meta.entityType === 'document_version') {
+    // File của hồ sơ: chỉ người quản lý hồ sơ; không đính thêm vào revision đã thay thế hoặc đã huỷ
+    req.ctx!.require('DOCUMENT_EDIT');
+    const v = await prisma.documentVersion.findUniqueOrThrow({ where: { id: meta.entityId } });
+    if (v.status === 'SUPERSEDED' || v.status === 'VOIDED') throw badRequest('Revision đã thay thế hoặc đã huỷ, không đính thêm file');
+  }
   for (const f of files) {
     const ext = path.extname(f.originalname).toLowerCase();
     if (!ALLOWED_EXT.has(ext) || !ALLOWED_MIME.has(f.mimetype)) throw badRequest(`Định dạng không được hỗ trợ: ${f.originalname}`);
@@ -111,6 +122,16 @@ attachmentsRouter.post('/attachments/:id/void', async (req, res) => {
   const att = await prisma.attachment.findFirst({ where: { id: param(req, 'id'), projectId: ctx.project.id, voidedAt: null } });
   if (!att) throw notFound();
   if (att.createdById !== req.user!.id && !ctx.can('VOID_SIGNED')) throw forbidden();
+  // File là minh chứng của một bước chuyển trạng thái hoặc một chữ ký còn hiệu lực → không huỷ riêng lẻ.
+  // Muốn thay đổi thì sửa nhầm / huỷ đúng bước đó (có lý do, có lịch sử).
+  const [inHistory, inSignature] = await Promise.all([
+    prisma.approvalHistory.count({ where: { attachmentId: att.id } }),
+    prisma.signature.count({ where: { attachmentId: att.id, voidedAt: null } }),
+  ]);
+  const workflowFile = ['SIGNED', 'APPROVED'].includes(att.kind) || (att.entityType === 'document_version' && att.kind === 'COMMENT');
+  if (inHistory > 0 || inSignature > 0 || workflowFile) {
+    throw conflict('File là minh chứng của bước ký / ký duyệt, không được huỷ riêng. Hãy dùng thao tác sửa nhầm hoặc huỷ revision.');
+  }
   const updated = await prisma.attachment.update({ where: { id: att.id }, data: { voidedAt: new Date(), voidReason: reason } });
   await logActivity(req, { action: 'VOID', entityType: 'attachment', entityId: att.id, summary: `Huỷ file ${att.fileName}: ${reason}` });
   res.json(updated);

@@ -9,13 +9,14 @@ import { APPROVAL_GROUP, DOC_STATUS, fmtDate } from '../../lib/labels';
 import type { BlockNode, Category, DocumentItem } from '../../lib/types';
 import { DocumentFormModal } from './DocumentForm';
 
-const FILTERS = ['search', 'typeId', 'status', 'approvalGroup', 'blockId', 'workItemId', 'overdue', 'effective'] as const;
+const FILTERS = ['search', 'typeId', 'status', 'approvalGroup', 'blockId', 'workItemId', 'overdue', 'effective', 'revising'] as const;
 
 interface DocStats {
   total: number;
   byStatus: Record<string, number>;
   approvedA: number;
   approvedB: number;
+  revising: number;
   overdue: number;
 }
 
@@ -53,18 +54,19 @@ export function DocumentsPage() {
     <div>
       <PageHeader
         title="Hồ sơ"
-        subtitle="Nguồn tài liệu đã duyệt duy nhất cho phân hệ nghiệm thu. Đã ký không đồng nghĩa với đã được phê duyệt."
+        subtitle="Nguồn tài liệu đã duyệt duy nhất cho phân hệ nghiệm thu. Đã ký không đồng nghĩa với đã được phê duyệt. Chưa ký / Đã ký / Trình duyệt / Bị trả về đếm các hồ sơ chưa có bản hiệu lực."
         actions={can('DOCUMENT_EDIT') && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>Thêm hồ sơ</Button>}
       />
       {s && (
-        <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
+        <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-9">
           <StatCard label="Tổng số" value={s.total} tone="slate" to={link({})} />
-          <StatCard label="Chưa ký" value={s.byStatus.UNSIGNED ?? 0} tone="gray" to={link({ status: 'UNSIGNED' })} />
-          <StatCard label="Đã ký" value={s.byStatus.SIGNED ?? 0} tone="violet" to={link({ status: 'SIGNED' })} />
-          <StatCard label="Đang trình duyệt" value={s.byStatus.SUBMITTED ?? 0} tone="blue" to={link({ status: 'SUBMITTED' })} />
+          <StatCard label="Chưa ký" value={s.byStatus.UNSIGNED ?? 0} tone="gray" to={link({ status: 'UNSIGNED', effective: 'false' })} />
+          <StatCard label="Đã ký" value={s.byStatus.SIGNED ?? 0} tone="violet" to={link({ status: 'SIGNED', effective: 'false' })} />
+          <StatCard label="Đang trình duyệt" value={s.byStatus.SUBMITTED ?? 0} tone="blue" to={link({ status: 'SUBMITTED', effective: 'false' })} />
           <StatCard label="Đã ký duyệt (A)" value={s.approvedA} tone="green" to={link({ approvalGroup: 'APPROVED' })} />
           <StatCard label="Duyệt kèm ý kiến (B)" value={s.approvedB} tone="amber" to={link({ approvalGroup: 'APPROVED_WITH_COMMENTS' })} />
-          <StatCard label="Bị trả về" value={s.byStatus.REJECTED ?? 0} tone="red" to={link({ status: 'REJECTED' })} />
+          <StatCard label="Bị trả về" value={s.byStatus.REJECTED ?? 0} tone="red" to={link({ status: 'REJECTED', effective: 'false' })} />
+          <StatCard label="Đang lập revision mới" value={s.revising} tone="blue" hint="Đã có bản hiệu lực" to={link({ revising: 'true' })} />
           <StatCard
             label="Chờ ký / duyệt quá hạn"
             value={s.overdue}
@@ -133,9 +135,8 @@ export function DocumentsPage() {
                     <th>Loại</th>
                     <th>Hạng mục</th>
                     <th>Rev. mới nhất</th>
-                    <th>Trạng thái</th>
-                    <th>Mã duyệt</th>
-                    <th>Hiệu lực thi công</th>
+                    <th>Trạng thái rev. mới nhất</th>
+                    <th>Bản hiệu lực</th>
                     <th>Phụ trách</th>
                     <th>Cập nhật</th>
                   </tr>
@@ -157,8 +158,16 @@ export function DocumentsPage() {
                           </span>
                         )}
                       </td>
-                      <td>{d.latestStatus === 'APPROVED' ? <StatusBadge map={APPROVAL_GROUP} value={d.latestGroup} /> : <span className="text-slate-400">—</span>}</td>
-                      <td>{d.currentVersionId ? <Badge tone="green">Có revision hiệu lực</Badge> : <Badge tone="gray">Chưa có</Badge>}</td>
+                      <td className="whitespace-nowrap">
+                        {d.currentVersionId ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="font-mono text-xs">Rev.{d.currentRevision}</span>
+                            <StatusBadge map={APPROVAL_GROUP} value={d.currentGroup} />
+                          </span>
+                        ) : (
+                          <Badge tone="gray">Chưa có</Badge>
+                        )}
+                      </td>
                       <td className="whitespace-nowrap text-slate-600">{d.owner?.fullName ?? '—'}</td>
                       <td className="whitespace-nowrap text-slate-600">{fmtDate(d.updatedAt)}</td>
                     </tr>

@@ -212,6 +212,8 @@ export interface DocumentItem {
   owner?: { id: string; fullName: string } | null;
   note?: string | null;
   currentVersionId?: string | null;
+  currentRevision?: string | null;
+  currentGroup?: string | null;
   latestRevision?: string | null;
   latestStatus?: string | null;
   latestStatusAt?: string | null;
@@ -234,6 +236,8 @@ export interface Signature {
   attachmentId?: string | null;
   recordedById?: string | null;
   note?: string | null;
+  voidedAt?: string | null;
+  voidReason?: string | null;
 }
 
 export interface DocReference {

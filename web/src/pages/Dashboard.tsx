@@ -18,7 +18,7 @@ interface Stats {
   quality: Record<string, number>;
   sign: Record<string, number>;
   byBlock: { id: string; code: string; name: string; construction: Record<string, number> }[];
-  documents: { total: number; byStatus: Record<string, number>; approvedA: number; approvedB: number; overdue: number };
+  documents: { total: number; byStatus: Record<string, number>; approvedA: number; approvedB: number; revising: number; overdue: number };
 }
 
 export function DashboardPage() {
@@ -54,14 +54,15 @@ export function DashboardPage() {
       {s && (
         <section className="mb-5">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Hồ sơ</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-9">
             <StatCard label="Tổng số hồ sơ" value={s.documents.total} tone="slate" to="/documents" />
-            <StatCard label="Chưa ký" value={s.documents.byStatus.UNSIGNED ?? 0} tone="gray" to="/documents?status=UNSIGNED" />
-            <StatCard label="Đã ký" value={s.documents.byStatus.SIGNED ?? 0} tone="violet" to="/documents?status=SIGNED" />
-            <StatCard label="Đang trình duyệt" value={s.documents.byStatus.SUBMITTED ?? 0} tone="blue" to="/documents?status=SUBMITTED" />
+            <StatCard label="Chưa ký" value={s.documents.byStatus.UNSIGNED ?? 0} tone="gray" to="/documents?status=UNSIGNED&effective=false" />
+            <StatCard label="Đã ký" value={s.documents.byStatus.SIGNED ?? 0} tone="violet" to="/documents?status=SIGNED&effective=false" />
+            <StatCard label="Đang trình duyệt" value={s.documents.byStatus.SUBMITTED ?? 0} tone="blue" to="/documents?status=SUBMITTED&effective=false" />
             <StatCard label="Đã ký duyệt (A)" value={s.documents.approvedA} tone="green" to="/documents?approvalGroup=APPROVED" />
             <StatCard label="Duyệt kèm ý kiến (B)" value={s.documents.approvedB} tone="amber" to="/documents?approvalGroup=APPROVED_WITH_COMMENTS" />
-            <StatCard label="Bị trả về" value={s.documents.byStatus.REJECTED ?? 0} tone="red" to="/documents?status=REJECTED" />
+            <StatCard label="Bị trả về" value={s.documents.byStatus.REJECTED ?? 0} tone="red" to="/documents?status=REJECTED&effective=false" />
+            <StatCard label="Đang lập revision mới" value={s.documents.revising} tone="blue" to="/documents?revising=true" />
             <StatCard label="Chờ ký / duyệt quá hạn" value={s.documents.overdue} tone="red" to="/documents?overdue=true" />
           </div>
         </section>

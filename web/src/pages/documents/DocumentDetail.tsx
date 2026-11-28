@@ -313,7 +313,7 @@ function VersionCard({
 
         <div>
           <div className="mb-1 flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Chữ ký ({signatures.length})</span>
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Chữ ký ({signatures.filter((x) => !x.voidedAt).length})</span>
             {canAddSignature && <Button variant="ghost" size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={onAddSignature}>Bổ sung chữ ký</Button>}
           </div>
           {signatures.length === 0 ? (
@@ -321,12 +321,13 @@ function VersionCard({
           ) : (
             <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 text-sm">
               {signatures.map((s) => (
-                <li key={s.id} className="flex flex-wrap gap-x-3 px-3 py-1.5">
+                <li key={s.id} className={clsx('flex flex-wrap gap-x-3 px-3 py-1.5', s.voidedAt && 'bg-slate-50 text-slate-400 line-through')} title={s.voidReason ?? undefined}>
                   <span className="font-medium">{s.signerName}</span>
                   <span className="text-slate-600">{SIGN_ROLE_LABELS[s.signRole] ?? s.signRole}</span>
                   {s.organization && <span className="text-slate-500">{s.organization}</span>}
                   <span className="text-slate-500">{fmtDate(s.signedAt)}</span>
                   <span className="text-xs text-slate-400">{SIGN_METHOD[s.method]}{s.attachmentId ? ' · có minh chứng' : ''}</span>
+                  {s.voidedAt && <span className="text-xs no-underline">Đã huỷ: {s.voidReason}</span>}
                 </li>
               ))}
             </ul>
@@ -348,7 +349,7 @@ function VersionCard({
           </button>
           {showFiles && (
             <div className="mt-2">
-              <AttachmentsPanel entityType="document_version" entityId={v.id} kinds={['OTHER', 'SIGNED', 'APPROVED', 'COMMENT']} canUpload={!dead} />
+              <AttachmentsPanel entityType="document_version" entityId={v.id} kinds={['OTHER']} canUpload={!dead} />
             </div>
           )}
         </div>

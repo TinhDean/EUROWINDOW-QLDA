@@ -501,6 +501,8 @@ model Document {
 
   // Revision đang hiệu lực (Đã ký duyệt) — tối đa một
   currentVersionId String?         @unique
+  currentRevision  String?
+  currentGroup     ApprovalGroup? // Nhóm mã của revision hiệu lực (A hoặc B)
   // Phi chuẩn hoá từ revision mới nhất để lọc/thống kê nhanh
   latestVersionId  String?
   latestRevision   String?
@@ -592,6 +594,7 @@ model DocumentVersion {
   updatedById String?
 
   @@unique([documentId, revision])
+  @@unique([documentId, revisionIndex])
   @@index([projectId, status])
 }
 

@@ -157,12 +157,12 @@ async function main() {
     }
     const positions = [];
     for (let b = 1; b <= sp.blocks; b++) {
-      const block = await prisma.block.create({ data: { projectId: project.id, code: String(b), name: `Block ${b}`, sortOrder: b, createdById: admin.id } });
+      const block = await prisma.block.upsert({ where: { projectId_code: { projectId: project.id, code: String(b) } }, update: {}, create: { projectId: project.id, code: String(b), name: `Block ${b}`, sortOrder: b, createdById: admin.id } });
       for (let f = 1; f <= sp.floors; f++) {
         const floorCode = `T${String(f).padStart(2, '0')}`;
-        const floor = await prisma.floor.create({ data: { projectId: project.id, blockId: block.id, code: floorCode, name: `Tầng ${f}`, sortOrder: f, createdById: admin.id } });
+        const floor = await prisma.floor.upsert({ where: { blockId_code: { blockId: block.id, code: floorCode } }, update: {}, create: { projectId: project.id, blockId: block.id, code: floorCode, name: `Tầng ${f}`, sortOrder: f, createdById: admin.id } });
         for (const [i, room] of ROOMS.entries()) {
-          const area = await prisma.area.create({ data: { projectId: project.id, blockId: block.id, floorId: floor.id, code: room, name: `Phòng ${room}`, sortOrder: i + 1, createdById: admin.id } });
+          const area = await prisma.area.upsert({ where: { floorId_code: { floorId: floor.id, code: room } }, update: {}, create: { projectId: project.id, blockId: block.id, floorId: floor.id, code: room, name: `Phòng ${room}`, sortOrder: i + 1, createdById: admin.id } });
           for (const { product, qty } of productsForRoom(room)) {
             for (let seq = 1; seq <= qty; seq++) {
               positions.push({
@@ -180,7 +180,7 @@ async function main() {
         }
       }
     }
-    await prisma.productPosition.createMany({ data: positions });
+    await prisma.productPosition.createMany({ data: positions, skipDuplicates: true });
   }
 
   // Bảng mã duyệt mặc định cho mọi dự án chưa có (quản trị dự án sửa theo tư vấn)
