@@ -1,0 +1,652 @@
+// EUROWINDOW QA/QC — Prisma schema
+// Giai đoạn 1: người dùng, phân quyền theo dự án, cấu trúc dự án, vị trí sản phẩm,
+// nhập Excel, danh mục, file đính kèm, nhật ký thao tác.
+// Quy ước: mọi bảng nghiệp vụ có projectId, createdAt/createdById, updatedAt/updatedById,
+// và cờ huỷ (voidedAt, voidReason) thay cho xoá cứng dữ liệu đã ký.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum UserStatus {
+  ACTIVE
+  LOCKED
+}
+
+enum OrganizationType {
+  INVESTOR // Chủ đầu tư
+  GENERAL_CONTRACTOR // Tổng thầu
+  FACADE_CONTRACTOR // Nhà thầu nhôm kính
+  SUPERVISOR // Tư vấn giám sát
+  SUPPLIER // Nhà cung cấp
+  INSTALLATION_TEAM // Đội thi công
+  OTHER
+}
+
+enum ProjectStatus {
+  ACTIVE // Đang triển khai
+  PAUSED // Tạm dừng
+  HANDED_OVER // Đã bàn giao
+  CLOSED // Đóng
+}
+
+enum ProjectRole {
+  ADMIN // Admin dự án (có thể giao cho trưởng bộ phận hồ sơ)
+  PROJECT_DIRECTOR // Giám đốc dự án
+  SITE_COMMANDER // Chỉ huy trưởng
+  DOCUMENT_CONTROL // Bộ phận hồ sơ (QA/QC)
+  SITE_SUPERVISOR // Giám sát hiện trường
+}
+
+enum CategoryType {
+  WORK_ITEM // Hạng mục
+  DOCUMENT_TYPE // Loại hồ sơ
+  MATERIAL_TYPE // Loại vật tư
+  UNIT // Đơn vị tính
+  WORK_TYPE // Loại công việc
+  DEFECT_TYPE // Loại lỗi
+  DEFECT_SEVERITY // Mức độ lỗi
+  FIELD_TEST_TYPE // Loại thử nghiệm hiện trường
+}
+
+// Trạng thái mặt bằng (công đoạn 1)
+enum SiteStatus {
+  NOT_READY // Chưa có mặt bằng
+  READY // Đã có mặt bằng
+  OBSTRUCTED // Bị vướng/cấn
+  QUALIFIED // Đạt điều kiện thi công
+  PENDING // Chờ xử lý
+}
+
+// Trạng thái thi công
+enum ConstructionStatus {
+  NO_SITE // Chưa có mặt bằng
+  SITE_READY // Đã có mặt bằng
+  OBSTRUCTED // Bị vướng/cấn
+  QUALIFIED // Đạt điều kiện thi công
+  IN_PROGRESS // Đang thi công
+  INSTALLED // Đã lắp đặt
+}
+
+// Trạng thái chất lượng
+enum QualityStatus {
+  NOT_INSPECTED // Chưa kiểm tra
+  AWAITING_INTERNAL // Chờ nghiệm thu nội bộ
+  FAILED_NEEDS_FIX // Không đạt - cần khắc phục
+  FIXED_AWAITING_RECHECK // Đã khắc phục - chờ kiểm tra lại
+  INTERNAL_PASSED // Đạt nghiệm thu nội bộ
+  SUBMITTED_TO_SUPERVISOR // Đã trình tư vấn giám sát
+  SUPERVISOR_REQUESTED_FIX // Tư vấn yêu cầu khắc phục
+  SUPERVISOR_PASSED // Đạt nghiệm thu tư vấn giám sát
+}
+
+// Trạng thái ký biên bản của vị trí
+enum PositionSignStatus {
+  NOT_CREATED // Chưa lập
+  CREATED_UNSIGNED // Đã lập chưa ký
+  SIGNED_INTERNAL // Đã ký nội bộ
+  SIGNED_ALL // Đã ký đủ các bên
+}
+
+enum ImportStatus {
+  COMPLETED
+  UNDONE
+}
+
+// ───────────────────────── Người dùng & dự án ─────────────────────────
+
+model Organization {
+  id        String           @id @default(uuid())
+  name      String
+  type      OrganizationType
+  note      String?
+  active    Boolean          @default(true)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  users                     User[]
+  documentScopes            DocumentScope[]
+  investorProjects          Project[]       @relation("ProjectInvestor")
+  generalContractorProjects Project[]       @relation("ProjectGeneralContractor")
+  facadeContractorProjects  Project[]       @relation("ProjectFacadeContractor")
+  supervisorProjects        Project[]       @relation("ProjectSupervisor")
+
+  @@unique([name, type])
+}
+
+model User {
+  id             String        @id @default(uuid())
+  fullName       String
+  email          String        @unique
+  phone          String?
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  passwordHash   String
+  status         UserStatus    @default(ACTIVE)
+  isAdmin        Boolean       @default(false)
+  lastLoginAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  memberships    ProjectMember[]
+  ownedDocuments Document[]
+  notifications  Notification[]
+}
+
+model Project {
+  id                  String        @id @default(uuid())
+  code                String        @unique
+  name                String
+  investorId          String?
+  investor            Organization? @relation("ProjectInvestor", fields: [investorId], references: [id])
+  generalContractorId String?
+  generalContractor   Organization? @relation("ProjectGeneralContractor", fields: [generalContractorId], references: [id])
+  facadeContractorId  String?
+  facadeContractor    Organization? @relation("ProjectFacadeContractor", fields: [facadeContractorId], references: [id])
+  supervisorId        String?
+  supervisor          Organization? @relation("ProjectSupervisor", fields: [supervisorId], references: [id])
+  startDate           DateTime?
+  endDate             DateTime?
+  status              ProjectStatus @default(ACTIVE)
+  // Tiêu chuẩn / chỉ dẫn kỹ thuật áp dụng (văn bản; liên kết tới hồ sơ ở giai đoạn 2)
+  standards           String?
+  // Ngưỡng cảnh báo — do quản trị dự án nhập, hệ thống không đặt mặc định kỹ thuật
+  signWaitDays        Int?
+  approvalWaitDays    Int?
+  // { "<mã mức độ lỗi>": số ngày }
+  defectDueDays       Json?
+  // Quy tắc đặt mã vị trí, ví dụ "{block}-{floor}-{area}-{product}-{seq:2}"
+  positionCodeRule    String        @default("BL{block}-{floor}-{area}-{product}-{seq:2}")
+  createdAt           DateTime      @default(now())
+  createdById         String?
+  updatedAt           DateTime      @updatedAt
+  updatedById         String?
+  voidedAt            DateTime?
+  voidReason          String?
+
+  members          ProjectMember[]
+  blocks           Block[]
+  floors           Floor[]
+  areas            Area[]
+  productTypes     ProductType[]
+  positions        ProductPosition[]
+  imports          PositionImport[]
+  attachments      Attachment[]
+  activityLogs     ActivityLog[]
+  approvalCodes    ApprovalCode[]
+  documents        Document[]
+  documentVersions DocumentVersion[]
+  signatures       Signature[]
+  notifications    Notification[]
+}
+
+model ProjectMember {
+  id                  String      @id @default(uuid())
+  projectId           String
+  project             Project     @relation(fields: [projectId], references: [id])
+  userId              String
+  user                User        @relation(fields: [userId], references: [id])
+  role                ProjectRole
+  // Cờ trưởng bộ phận hồ sơ (cấu hình checklist, huỷ lỗi ghi nhầm)
+  isLead              Boolean     @default(false)
+  // Điều chỉnh ma trận quyền mặc định: { "<action>": true|false }
+  permissionOverrides Json?
+  active              Boolean     @default(true)
+  createdAt           DateTime    @default(now())
+  createdById         String?
+  updatedAt           DateTime    @updatedAt
+
+  @@unique([projectId, userId])
+}
+
+// ───────────────────────── Cấu trúc dự án ─────────────────────────
+
+model Block {
+  id          String   @id @default(uuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id])
+  code        String
+  name        String
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  createdById String?
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+
+  floors    Floor[]
+  areas     Area[]
+  positions ProductPosition[]
+
+  @@unique([projectId, code])
+}
+
+model Floor {
+  id          String   @id @default(uuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id])
+  blockId     String
+  block       Block    @relation(fields: [blockId], references: [id])
+  code        String
+  name        String
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  createdById String?
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+
+  areas     Area[]
+  positions ProductPosition[]
+
+  @@unique([blockId, code])
+  @@index([projectId])
+}
+
+model Area {
+  id          String   @id @default(uuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id])
+  blockId     String
+  block       Block    @relation(fields: [blockId], references: [id])
+  floorId     String
+  floor       Floor    @relation(fields: [floorId], references: [id])
+  code        String
+  name        String
+  axis        String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  createdById String?
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+
+  positions ProductPosition[]
+
+  @@unique([floorId, code])
+  @@index([projectId])
+}
+
+// Danh mục dùng chung (toàn hệ thống). Mục đã được dữ liệu dùng chỉ được ngừng sử dụng.
+model Category {
+  id          String       @id @default(uuid())
+  type        CategoryType
+  code        String
+  name        String
+  // Nhóm (ví dụ nhóm loại lỗi: Mặt bằng, Lắp khung...)
+  groupName   String?
+  sortOrder   Int          @default(0)
+  active      Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  createdById String?
+  updatedAt   DateTime     @updatedAt
+  updatedById String?
+
+  productTypes           ProductType[]
+  documentsByType        Document[]      @relation("DocumentType")
+  documentsByWorkItem    Document[]      @relation("DocumentWorkItem")
+  documentScopesMaterial DocumentScope[]
+
+  @@unique([type, code])
+}
+
+// Mã sản phẩm theo bản vẽ (D1, W3, LC2...)
+model ProductType {
+  id          String    @id @default(uuid())
+  projectId   String
+  project     Project   @relation(fields: [projectId], references: [id])
+  code        String
+  workItemId  String
+  workItem    Category  @relation(fields: [workItemId], references: [id])
+  description String?
+  createdAt   DateTime  @default(now())
+  createdById String?
+  updatedAt   DateTime  @updatedAt
+  updatedById String?
+  voidedAt    DateTime?
+  voidReason  String?
+
+  positions      ProductPosition[]
+  documentScopes DocumentScope[]
+
+  @@unique([projectId, code])
+}
+
+// Vị trí sản phẩm — đơn vị quản lý nhỏ nhất
+model ProductPosition {
+  id            String      @id @default(uuid())
+  projectId     String
+  project       Project     @relation(fields: [projectId], references: [id])
+  code          String
+  blockId       String
+  block         Block       @relation(fields: [blockId], references: [id])
+  floorId       String
+  floor         Floor       @relation(fields: [floorId], references: [id])
+  areaId        String
+  area          Area        @relation(fields: [areaId], references: [id])
+  productTypeId String
+  productType   ProductType @relation(fields: [productTypeId], references: [id])
+  axis          String?
+  seq           Int?
+  designSize    String? // Kích thước thiết kế (nếu có trong bản vẽ), ví dụ "1200x2400"
+  drawingRef    String? // Bản vẽ tham chiếu (giai đoạn 2 sẽ gắn DocumentVersion)
+  note          String?
+
+  siteStatus         SiteStatus         @default(NOT_READY)
+  constructionStatus ConstructionStatus @default(NO_SITE)
+  qualityStatus      QualityStatus      @default(NOT_INSPECTED)
+  signStatus         PositionSignStatus @default(NOT_CREATED)
+
+  importId    String?
+  import      PositionImport? @relation(fields: [importId], references: [id])
+  createdAt   DateTime        @default(now())
+  createdById String?
+  updatedAt   DateTime        @updatedAt
+  updatedById String?
+  voidedAt    DateTime?
+  voidReason  String?
+
+  @@unique([projectId, code])
+  @@index([projectId, blockId, floorId])
+  @@index([projectId, constructionStatus])
+  @@index([projectId, qualityStatus])
+  @@index([productTypeId])
+}
+
+model PositionImport {
+  id            String       @id @default(uuid())
+  projectId     String
+  project       Project      @relation(fields: [projectId], references: [id])
+  fileName      String
+  attachmentId  String?
+  totalRows     Int
+  createdRows   Int
+  errorRows     Int
+  duplicateRows Int
+  status        ImportStatus @default(COMPLETED)
+  createdAt     DateTime     @default(now())
+  createdById   String?
+  undoneAt      DateTime?
+  undoneById    String?
+
+  positions ProductPosition[]
+}
+
+// ───────────────────────── File & nhật ký ─────────────────────────
+
+model Attachment {
+  id          String    @id @default(uuid())
+  projectId   String?
+  project     Project?  @relation(fields: [projectId], references: [id])
+  entityType  String // "position", "import", "document_version", ...
+  entityId    String?
+  kind        String    @default("OTHER") // BEFORE, DURING, AFTER, DEFECT, AFTER_FIX, MINUTES, IMPORT, OTHER
+  fileName    String
+  mimeType    String
+  size        Int
+  storageKey  String    @unique
+  takenAt     DateTime?
+  gpsLat      Float?
+  gpsLng      Float?
+  createdAt   DateTime  @default(now())
+  createdById String?
+  voidedAt    DateTime?
+  voidReason  String?
+
+  @@index([entityType, entityId])
+  @@index([projectId])
+}
+
+// Nhật ký thao tác — chỉ ghi thêm, không sửa/xoá từ giao diện
+model ActivityLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  userName   String?
+  projectId  String?
+  project    Project? @relation(fields: [projectId], references: [id])
+  role       String?
+  action     String // CREATE, UPDATE, DELETE, VOID, STATUS, SIGN, CONFIRM, LOGIN, EXPORT, IMPORT, UNDO_IMPORT
+  entityType String
+  entityId   String?
+  summary    String?
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([entityType, entityId])
+  @@index([userId, createdAt])
+}
+
+// Lịch sử chuyển trạng thái của mọi đối tượng (hồ sơ, phiếu, vị trí, lỗi...)
+model ApprovalHistory {
+  id           String   @id @default(uuid())
+  projectId    String
+  entityType   String // "position", "document_version", ...
+  entityId     String
+  field        String // "siteStatus", "constructionStatus", "status"...
+  fromStatus   String?
+  toStatus     String
+  userId       String?
+  userName     String?
+  role         String?
+  note         String?
+  attachmentId String?
+  isCorrection Boolean  @default(false) // Sửa nhầm (Admin)
+  createdAt    DateTime @default(now())
+
+  @@index([entityType, entityId, createdAt])
+  @@index([projectId])
+}
+
+// ───────────────────────── Giai đoạn 2: Hồ sơ ─────────────────────────
+
+// Trạng thái revision hồ sơ (mục 4.2). Đã ký ≠ Đã ký duyệt.
+enum DocumentStatus {
+  UNSIGNED // Chưa ký
+  SIGNED // Đã ký
+  SUBMITTED // Trình duyệt
+  APPROVED // Đã ký duyệt (mã A hoặc B)
+  REJECTED // Bị trả về (mã C)
+  SUPERSEDED // Đã thay thế — không dùng cho thi công
+  VOIDED // Đã huỷ
+}
+
+// Nhóm mã duyệt — mỗi ký hiệu mã của tư vấn ánh xạ về một nhóm
+enum ApprovalGroup {
+  APPROVED // A - Duyệt
+  APPROVED_WITH_COMMENTS // B - Duyệt kèm ý kiến
+  REJECTED // C - Không duyệt
+}
+
+model ApprovalCode {
+  id          String        @id @default(uuid())
+  projectId   String
+  project     Project       @relation(fields: [projectId], references: [id])
+  code        String
+  description String
+  group       ApprovalGroup
+  sortOrder   Int           @default(0)
+  active      Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+  createdById String?
+  updatedAt   DateTime      @updatedAt
+  updatedById String?
+
+  versions DocumentVersion[]
+
+  @@unique([projectId, code])
+}
+
+model Document {
+  id         String    @id @default(uuid())
+  projectId  String
+  project    Project   @relation(fields: [projectId], references: [id])
+  code       String
+  name       String
+  typeId     String
+  type       Category  @relation("DocumentType", fields: [typeId], references: [id])
+  workItemId String?
+  workItem   Category? @relation("DocumentWorkItem", fields: [workItemId], references: [id])
+  // Block áp dụng; mảng rỗng = toàn dự án
+  blockIds   String[]
+  ownerId    String? // Người phụ trách chuẩn bị
+  owner      User?     @relation(fields: [ownerId], references: [id])
+  note       String?
+
+  // Revision đang hiệu lực (Đã ký duyệt) — tối đa một
+  currentVersionId String?         @unique
+  // Phi chuẩn hoá từ revision mới nhất để lọc/thống kê nhanh
+  latestVersionId  String?
+  latestRevision   String?
+  latestStatus     DocumentStatus?
+  latestStatusAt   DateTime?
+  latestGroup      ApprovalGroup?
+
+  createdAt   DateTime  @default(now())
+  createdById String?
+  updatedAt   DateTime  @updatedAt
+  updatedById String?
+  voidedAt    DateTime?
+  voidReason  String?
+
+  versions DocumentVersion[] @relation("DocumentVersions")
+  scopes   DocumentScope[]
+
+  @@unique([projectId, code])
+  @@index([projectId, latestStatus])
+  @@index([projectId, typeId])
+}
+
+// Phạm vi áp dụng: mã sản phẩm, hoặc vật tư (loại, mã, nhà cung cấp được duyệt)
+model DocumentScope {
+  id             String        @id @default(uuid())
+  documentId     String
+  document       Document      @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  productTypeId  String?
+  productType    ProductType?  @relation(fields: [productTypeId], references: [id])
+  materialTypeId String?
+  materialType   Category?     @relation(fields: [materialTypeId], references: [id])
+  materialCode   String?
+  supplierId     String?
+  supplier       Organization? @relation(fields: [supplierId], references: [id])
+
+  @@index([documentId])
+  @@index([productTypeId])
+}
+
+model DocumentVersion {
+  id            String         @id @default(uuid())
+  projectId     String
+  project       Project        @relation(fields: [projectId], references: [id])
+  documentId    String
+  document      Document       @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+  revision      String
+  revisionIndex Int
+  status        DocumentStatus @default(UNSIGNED)
+  statusAt      DateTime       @default(now())
+
+  // Chưa ký
+  preparedById     String?
+  responsibleName  String? // Người chịu trách nhiệm
+  statusNote       String? // Ghi chú tình trạng
+  // Đã ký
+  signedAt         DateTime?
+  signerName       String?
+  signerRole       String?
+  // Trình duyệt
+  submittedAt      DateTime?
+  submittedTo      String? // Người hoặc bộ phận nhận
+  submittedByName  String?
+  submittedVersion String?
+  transmittalNo    String?
+  responseStatus   String?
+  // Đã ký duyệt / Bị trả về
+  approvalCodeId   String?
+  approvalCode     ApprovalCode?   @relation(fields: [approvalCodeId], references: [id])
+  approvalGroup    ApprovalGroup?
+  approvedAt       DateTime?
+  approverName     String?
+  approvalComments String? // Ý kiến kèm theo (bắt buộc với mã B)
+  rejectedAt       DateTime?
+  rejectedByName   String?
+  rejectionNote    String?
+  // Đã thay thế
+  supersededById   String?
+  supersededAt     DateTime?
+  // Đã huỷ
+  voidedAt         DateTime?
+  voidReason       String?
+  voidedById       String?
+  // Trạng thái trước khi huỷ (phục vụ tra cứu)
+  statusBeforeVoid DocumentStatus?
+
+  createdAt   DateTime @default(now())
+  createdById String?
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+
+  @@unique([documentId, revision])
+  @@index([projectId, status])
+}
+
+// Tham chiếu cố định revision từ phiếu nghiệm thu / tiêu chí checklist (giai đoạn 3–4 ghi vào)
+model DocumentReference {
+  id                String   @id @default(uuid())
+  projectId         String
+  entityType        String // material_inspection, installation_inspection, checklist_item...
+  entityId          String
+  entityLabel       String?
+  documentVersionId String
+  isOpen            Boolean  @default(true) // Phiếu còn mở (chưa ký)
+  createdAt         DateTime @default(now())
+  createdById       String?
+
+  @@index([documentVersionId])
+  @@index([entityType, entityId])
+}
+
+// Bản ghi chữ ký — dùng chung cho mọi đối tượng ký (mục 9.4)
+model Signature {
+  id           String    @id @default(uuid())
+  projectId    String
+  project      Project   @relation(fields: [projectId], references: [id])
+  entityType   String
+  entityId     String
+  signerName   String
+  signerUserId String?
+  organization String?
+  signRole     String // PREPARED, CHECKED, APPROVED, SUPPLIER_REP, SUPERVISOR, INVESTOR, OTHER
+  signedAt     DateTime
+  method       String    @default("WET_SCAN") // WET_SCAN: ký tay trên bản scan; IN_SYSTEM: xác nhận trong hệ thống
+  attachmentId String?
+  recordedById String? // Người ghi nhận nếu ghi thay
+  note         String?
+  createdAt    DateTime  @default(now())
+  voidedAt     DateTime?
+  voidReason   String?
+
+  @@index([entityType, entityId])
+}
+
+model Notification {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  projectId  String?
+  project    Project?  @relation(fields: [projectId], references: [id])
+  type       String // OVERDUE, WAITING_APPROVAL, NEW_REVISION, SUPERSEDED, REFERENCE_OUTDATED
+  entityType String?
+  entityId   String?
+  message    String
+  link       String?
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, readAt])
+}

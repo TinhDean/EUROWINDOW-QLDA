@@ -1,0 +1,15 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: eurowindow-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: eurowindow
+      POSTGRES_PASSWORD: eurowindow
+      POSTGRES_DB: eurowindow
+    ports:
+      - "5433:5432"
+    volumes:
+      - eurowindow_pg:/var/lib/postgresql/data
+volumes:
+  eurowindow_pg:

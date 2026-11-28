@@ -1,0 +1,61 @@
+# EUROWINDOW QA/QC Document Management System
+
+Ứng dụng web quản lý hồ sơ QA/QC thi công nhôm kính tại công trường.
+
+| Thành phần | Công nghệ |
+|---|---|
+| Frontend | React 18 + TypeScript + Vite + Tailwind CSS + TanStack Query (`web/`) |
+| Backend | Node.js + Express 5 + TypeScript + Prisma (`server/`) |
+| Database | PostgreSQL 16 (Docker, cổng 5433) |
+| File | Lưu đĩa cục bộ qua lớp `FileStorage` (`server/src/lib/storage.ts`), thay được bằng kho tương thích S3 |
+
+## Chạy môi trường phát triển
+
+```bash
+npm run db:up                         # PostgreSQL trong Docker
+npm run install:all
+cd server && npx prisma migrate deploy && npm run db:seed && cd ..
+npm run dev:server                    # API: http://localhost:4000
+npm run dev:web                       # Web: http://localhost:5173
+```
+
+Tài khoản seed (đổi mật khẩu sau khi đăng nhập):
+
+| Email | Vai trò ở dự án mẫu A, B, C | Mật khẩu |
+|---|---|---|
+| admin@eurowindow.local | Admin hệ thống | Admin@123 |
+| gdda@eurowindow.local | Giám đốc dự án | Demo@1234 |
+| cht@eurowindow.local | Chỉ huy trưởng | Demo@1234 |
+| qaqc@eurowindow.local | Bộ phận hồ sơ (trưởng bộ phận) | Demo@1234 |
+| gs@eurowindow.local | Giám sát hiện trường | Demo@1234 |
+
+## Kiểm thử
+
+```bash
+npm test     # chạy trên schema "test" riêng; chỉ migrate + seed, không xoá dữ liệu
+```
+
+## Tiến độ theo kế hoạch triển khai
+
+- [x] **Giai đoạn 1** — Khung giao diện, đăng nhập JWT, năm vai trò và phân quyền theo dự án (ma trận mặc định + điều chỉnh theo thành viên), nhật ký thao tác chỉ ghi thêm, lịch sử chuyển trạng thái, dự án/Block/tầng/khu vực/mã sản phẩm/vị trí, nhập Excel (mẫu → xem trước → xác nhận → hoàn tác), danh mục (đã dùng thì chỉ ngừng sử dụng), lưu file có kiểm tra quyền, chụp ảnh trên điện thoại kèm GPS và nén ảnh.
+- [x] **Giai đoạn 2** — Hồ sơ và revision; bảy trạng thái (Chưa ký, Đã ký, Trình duyệt, Đã ký duyệt, Bị trả về, Đã thay thế, Đã huỷ) với bảng chuyển trạng thái kiểm tra ở backend (`server/src/lib/documentWorkflow.ts`); bảng mã duyệt theo dự án ánh xạ về nhóm A/B/C; tự chuyển revision cũ sang Đã thay thế khi bản mới được ký duyệt; bản ghi chữ ký; file kèm từng bước và xem trước PDF; sửa nhầm (Admin) khôi phục đúng revision bị thay thế; cảnh báo chờ ký/chờ duyệt theo ngưỡng dự án; thông báo; hàm `assertReferenceableVersion` để phiếu nghiệm thu chỉ tham chiếu revision Đã ký duyệt (dùng ở giai đoạn 3–4).
+- [ ] Giai đoạn 3 — Nghiệm thu vật liệu đầu vào
+- [ ] Giai đoạn 4 — Nghiệm thu lắp đặt
+- [ ] Giai đoạn 5 — Quản lý lỗi
+- [ ] Giai đoạn 6 — Dashboard, báo cáo, xuất dữ liệu
+- [ ] Giai đoạn 7 — Kiểm thử toàn luồng, hiệu năng, backup
+
+## Quy ước
+
+- Mọi bảng nghiệp vụ có `projectId`, `createdAt/createdById`, `updatedAt/updatedById`, cờ huỷ `voidedAt/voidReason`.
+- Quy tắc chuyển trạng thái và phân quyền được kiểm tra ở backend; giao diện chỉ ẩn/hiện nút.
+- Hệ thống không chứa dung sai hay tiêu chuẩn kỹ thuật mặc định.
+- File nhập Excel: cột `Số lượng` tạo nhiều vị trí đánh số tiếp; cột `STT` đặt số thứ tự cụ thể; cột `Mã vị trí (tuỳ chọn)` ghi đè quy tắc đặt mã.
+
+## Dữ liệu mẫu
+
+`npm run db:seed` tạo ba dự án mẫu **A** (Tòa văn phòng: 2 Block × 5 tầng), **B** (Chung cư: 1 Block × 4 tầng), **C** (Khách sạn: 1 Block × 3 tầng).
+
+- Block và tầng đánh số; mỗi tầng có 9 phòng: B1, B2, B3, A1, C1, B4, B5, B6, A2.
+- Mã sản phẩm: `D1` cửa đi, `S1` cửa sổ, `VK1` vách kính, `LC1` lan can kính. Mỗi phòng có 1 cửa đi và 2 cửa sổ; phòng A có thêm vách kính, phòng C có thêm lan can.
+- Mã vị trí theo quy tắc `BL{block}-{floor}-{area}-{product}-{seq:2}`, ví dụ `BL1-T05-B1-D1-01` = Block 1 · Tầng 5 · Phòng B1 · cửa đi D1 · số 01.

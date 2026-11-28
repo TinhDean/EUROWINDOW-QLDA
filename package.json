@@ -1,0 +1,14 @@
+{
+  "name": "eurowindow-qaqc",
+  "private": true,
+  "version": "0.1.0",
+  "description": "EUROWINDOW QA/QC Document Management System",
+  "scripts": {
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose down",
+    "install:all": "npm install --prefix server && npm install --prefix web",
+    "dev:server": "npm run dev --prefix server",
+    "dev:web": "npm run dev --prefix web",
+    "test": "npm test --prefix server"
+  }
+}
