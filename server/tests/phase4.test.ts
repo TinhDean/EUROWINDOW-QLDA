@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { api, buildImportFile, setupProject } from './helpers.js';
+import { api, importRows, setupProject } from './helpers.js';
 import { missingForRoundConclusion, suggestFromMeasurement, validateTemplateItem } from '../src/lib/installationWorkflow.js';
 import { prisma } from '../src/db.js';
 
@@ -20,18 +20,13 @@ const base = () => `/api/projects/${P}`;
 async function approvedDoc(code: string, typeCode: string) {
   const r = await qaqc.post(`${base()}/documents`, { code, name: code, typeId: types[typeCode] });
   const vid = (await qaqc.get(`${base()}/documents/${r.body.id}`)).body.document.versions[0].id as string;
-  const tr = (payload: object, file = false) => {
-    const x = qaqc.upload(`${base()}/document-versions/${vid}/transition`).field('payload', JSON.stringify(payload));
-    return file ? x.attach('files', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }) : x;
-  };
+  const tr = (payload: object) => qaqc.upload(`${base()}/document-versions/${vid}/transition`).field('payload', JSON.stringify(payload));
   await tr({ action: 'SIGN', signerName: 'A', signerRole: 'PREPARED', signedAt: today });
   await tr({ action: 'SUBMIT', submittedAt: today, submittedTo: 'TVGS' });
-  await tr({ action: 'APPROVE', approvalCodeId: codes.A, approverName: 'TV', approvedAt: today }, true);
+  await tr({ action: 'APPROVE', approvalCodeId: codes.A, approverName: 'TV', approvedAt: today });
   return { id: r.body.id as string, vid };
 }
 
-const photo = (u: Api, entityType: string, entityId: string, kind = 'DURING') =>
-  u.upload(`${base()}/attachments`).field('entityType', entityType).field('entityId', entityId).field('kind', kind).attach('files', png, { filename: 'anh.png', contentType: 'image/png' });
 const setStatus = (u: Api, id: string, field: string, to: string) => u.post(`${base()}/positions/${id}/status`, { field, to });
 const getInsp = (id: string) => qaqc.get(`${base()}/installation-inspections/${id}`);
 const roundsOf = async (id: string, positionId: string) => (await getInsp(id)).body.inspection.rounds.filter((r: { positionId: string }) => r.positionId === positionId);
@@ -44,28 +39,23 @@ let gsUserId: string;
 async function recordDefect(u: Api, positionId: string, roundId: string, source = 'INTERNAL') {
   const r = await u
     .upload(`${base()}/defects`)
-    .field('payload', JSON.stringify({ positionId, roundId, source, severityId: severityMajor, description: 'Khung lệch, thiếu vít' }))
-    .attach('files', png, { filename: 'loi.png', contentType: 'image/png' });
+    .field('payload', JSON.stringify({ positionId, roundId, source, severityId: severityMajor, description: 'Khung lệch, thiếu vít' }));
   expect(r.status).toBe(201);
   return r.body.id as string;
 }
-const defectAct = (u: Api, id: string, payload: object, file = false) => {
-  const x = u.upload(`${base()}/defects/${id}/transition`).field('payload', JSON.stringify(payload));
-  return file ? x.attach('files', png, { filename: 'sau-khac-phuc.png', contentType: 'image/png' }) : x;
-};
-/** Lỗi đi tới "Chờ kiểm tra lại": giao việc → bắt đầu → báo đã khắc phục (có ảnh). */
+const defectAct = (u: Api, id: string, payload: object) => u.upload(`${base()}/defects/${id}/transition`).field('payload', JSON.stringify(payload));
+/** Lỗi đi tới "Chờ kiểm tra lại": giao việc → bắt đầu → báo đã khắc phục. */
 async function fixDefect(id: string) {
   expect((await qaqc.put(`${base()}/defects/${id}`, { responsibleText: 'Đội thi công 1', assigneeId: gsUserId, dueDate: today })).status).toBe(200);
   expect((await defectAct(qaqc, id, { action: 'REPORT' })).status).toBe(200);
   expect((await defectAct(cht, id, { action: 'START' })).status).toBe(200);
-  expect((await defectAct(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Căn chỉnh, bổ sung vít' }, true)).status).toBe(200);
+  expect((await defectAct(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Căn chỉnh, bổ sung vít' })).status).toBe(200);
 }
 
 /** Điền đủ checklist một lần kiểm tra (đạt hết, hoặc làm một tiêu chí không đạt). */
 async function fillRound(round: { id: string; items: { id: string; templateItemId: string }[] }, failFirst = false) {
   const items = round.items.map((it, i) => ({ templateItemId: it.templateItemId, measuredValue: 2, passed: !(failFirst && i === 0), note: failFirst && i === 0 ? 'Khung lệch, thiếu vít' : null }));
   expect((await gs.put(`${base()}/inspection-rounds/${round.id}/items`, { items })).status).toBe(200);
-  for (const it of round.items) await photo(gs, 'inspection_item', it.id);
 }
 
 beforeAll(async () => {
@@ -76,9 +66,7 @@ beforeAll(async () => {
   types = Object.fromEntries((await qaqc.get('/api/categories?type=DOCUMENT_TYPE')).body.items.map((c: { code: string; id: string }) => [c.code, c.id]));
   workItemCUA = (await qaqc.get('/api/categories?type=WORK_ITEM')).body.items.find((c: { code: string }) => c.code === 'CUA').id;
   // Vị trí: 3 cửa đi ở Block 1, tầng 1, phòng B1
-  const file = await buildImportFile([{ block: '1', floor: '1', area: 'B1', workItem: 'Cửa nhôm kính', product: 'D1', quantity: 3 }]);
-  const pv = await qaqc.upload(`${base()}/imports/preview`).attach('file', file, 'vt.xlsx');
-  await qaqc.post(`${base()}/imports/commit`, { attachmentId: pv.body.attachmentId });
+  await importRows(qaqc, P, [{ block: '1', floor: '1', area: 'B1', workItem: 'Cửa nhôm kính', product: 'D1', quantity: 3 }]);
   positions = (await qaqc.get(`${base()}/positions`)).body.items;
   drawingVid = (await approvedDoc('SD-CUA-01', 'SD')).vid;
   severityMajor = (await qaqc.get('/api/categories?type=DEFECT_SEVERITY')).body.items.find((c: { code: string }) => c.code === 'MAJOR').id;
@@ -98,10 +86,11 @@ describe('Quy tắc (hàm thuần)', () => {
     expect(suggestFromMeasurement({ resultType: 'MEASURE', requiredValue: 0, toleranceMinus: 2, tolerancePlus: 2 }, 1.5)).toBe(true);
     expect(suggestFromMeasurement({ resultType: 'MEASURE', requiredValue: 0, toleranceMinus: 2, tolerancePlus: 2 }, 3)).toBe(false);
   });
-  it('kết luận Đạt: checklist đủ, tiêu chí bắt buộc đạt, đủ ảnh bắt buộc, bản vẽ còn hiệu lực', () => {
+  it('kết luận Đạt: checklist đủ, tiêu chí bắt buộc đạt, bản vẽ còn hiệu lực (không còn bắt buộc ảnh)', () => {
     const item = { id: 'i', name: 'Khung', resultType: 'BOTH' as const, mustPass: true, photoRequired: true, measuredValue: null, passed: null, note: null, photoCount: 0 };
     const codesOf = missingForRoundConclusion('PASS', [item], { confirmed: true, drawingValid: false }).map((m) => m.code);
-    expect(codesOf).toEqual(expect.arrayContaining(['checklistIncomplete', 'photoMissing', 'drawingOutdated']));
+    expect(codesOf).toEqual(expect.arrayContaining(['checklistIncomplete', 'drawingOutdated']));
+    expect(codesOf).not.toContain('photoMissing');
     expect(missingForRoundConclusion('FAIL', [{ ...item, passed: false }], { confirmed: true, drawingValid: true }).map((m) => m.code)).toContain('failedNoNote');
   });
 });
@@ -163,7 +152,7 @@ describe('[Điều kiện hoàn thành] một vị trí đi hết luồng từ C
     let [r1] = await roundsOf(I, pos.id);
     let c = await qaqc.post(`${base()}/inspection-rounds/${r1.id}/conclude`, { result: 'PASS', confirm: true });
     expect(c.status).toBe(422);
-    expect(c.body.missing.map((m: { code: string }) => m.code)).toEqual(expect.arrayContaining(['checklistIncomplete', 'photoMissing']));
+    expect(c.body.missing.map((m: { code: string }) => m.code)).toEqual(['checklistIncomplete']);
     // GS điền checklist (một tiêu chí không đạt), GS không được kết luận
     await fillRound(r1, true);
     expect((await gs.post(`${base()}/inspection-rounds/${r1.id}/conclude`, { result: 'FAIL', confirm: true })).status).toBe(403);
@@ -210,14 +199,13 @@ describe('[Điều kiện hoàn thành] một vị trí đi hết luồng từ C
     expect((await qaqc.post(`${base()}/installation-inspections/${S}/submit`, { submittedAt: today })).status).toBe(200);
     expect((await position(pos.id)).qualityStatus).toBe('SUBMITTED_TO_SUPERVISOR');
     let [s1] = await roundsOf(S, pos.id);
-    // Thiếu biên bản có chữ ký tư vấn và chưa ghi yêu cầu thành lỗi → bị chặn
+    // Chưa ghi yêu cầu của tư vấn thành lỗi → bị chặn (biên bản tư vấn lưu bên ngoài, không bắt buộc file)
     const blockedSup = await qaqc.upload(`${base()}/inspection-rounds/${s1.id}/supervisor-result`).field('payload', JSON.stringify({ result: 'FAIL', note: 'Chỉnh khe hở' }));
-    expect(blockedSup.body.missing.map((m: { code: string }) => m.code)).toEqual(expect.arrayContaining(['supervisorDoc', 'noSupervisorDefect']));
+    expect(blockedSup.body.missing.map((m: { code: string }) => m.code)).toEqual(['noSupervisorDefect']);
     const supDefect = await recordDefect(qaqc, pos.id, s1.id, 'SUPERVISOR');
     const fail = await qaqc
       .upload(`${base()}/inspection-rounds/${s1.id}/supervisor-result`)
-      .field('payload', JSON.stringify({ result: 'FAIL', note: 'Chỉnh khe hở gioăng' }))
-      .attach('files', pdf, { filename: 'bb-tvgs.pdf', contentType: 'application/pdf' });
+      .field('payload', JSON.stringify({ result: 'FAIL', note: 'Chỉnh khe hở gioăng' }));
     expect(fail.status).toBe(200);
     expect((await position(pos.id)).qualityStatus).toBe('SUPERVISOR_REQUESTED_FIX');
     // Chưa kiểm tra lại đạt → không trình lại được
@@ -274,7 +262,7 @@ describe('Các chặn khác', () => {
     expect((await qaqc.post(`${base()}/inspection-rounds/${r1.id}/conclude`, { result: 'PASS', confirm: true })).status).toBe(409);
   });
 
-  it('dự án yêu cầu thử nghiệm hiện trường → chưa đính biên bản thử nghiệm thì không trình tư vấn', async () => {
+  it('trình tư vấn không còn chờ file biên bản thử nghiệm hiện trường (lưu bên ngoài)', async () => {
     await admin.put(`${base()}`, { fieldTestWorkItems: ['CUA'] });
     const pos = positions[1];
     const I = (await qaqc.get(`${base()}/installation-inspections?positionId=${pos.id}&stage=INTERNAL`)).body.items[0].id;
@@ -282,10 +270,6 @@ describe('Các chặn khác', () => {
     await sign(I, 'PREPARED');
     await sign(I, 'CHECKED');
     const S = (await qaqc.post(`${base()}/installation-inspections`, { stage: 'SUPERVISOR', workItemId: workItemCUA, positionIds: [pos.id] })).body.id;
-    const r = await qaqc.post(`${base()}/installation-inspections/${S}/submit`, { submittedAt: today });
-    expect(r.status).toBe(422);
-    expect(r.body.missing[0].code).toBe(`fieldTest:${pos.code}`);
-    await qaqc.upload(`${base()}/attachments`).field('entityType', 'position').field('entityId', pos.id).field('kind', 'FIELD_TEST').attach('files', pdf, { filename: 'thu-nuoc.pdf', contentType: 'application/pdf' });
     expect((await qaqc.post(`${base()}/installation-inspections/${S}/submit`, { submittedAt: today })).status).toBe(200);
     await admin.put(`${base()}`, { fieldTestWorkItems: [] });
   });

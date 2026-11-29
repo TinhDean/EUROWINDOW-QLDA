@@ -19,8 +19,6 @@
 import request from 'supertest';
 import type { PrismaClient } from '@prisma/client';
 
-const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
-const PDF = Buffer.from('%PDF-1.4\n%%EOF');
 const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD ?? 'Demo@1234';
 const MARK = 'Dữ liệu mẫu (tự động)';
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
@@ -44,13 +42,11 @@ class Actor {
   async put(url: string, body: Body = {}) {
     return this.check(await request(this.app).put(`/api${url}`).set('Authorization', `Bearer ${this.token}`).send(body), `PUT ${url}`);
   }
-  /** Gửi multipart: payload JSON + file đính kèm. */
-  async upload(url: string, payload: Body | null, files: { field?: string; name: string; kind?: 'png' | 'pdf' }[] = [], fields: Record<string, string> = {}) {
+  /** Gửi form multipart chỉ có trường payload (hệ thống không nhận file — hồ sơ, ảnh lưu bên ngoài). */
+  async upload(url: string, payload: Body | null) {
     let r = request(this.app).post(`/api${url}`).set('Authorization', `Bearer ${this.token}`);
     if (payload) r = r.field('payload', JSON.stringify(payload));
-    for (const [k, v] of Object.entries(fields)) r = r.field(k, v);
-    for (const f of files) r = r.attach(f.field ?? 'files', f.kind === 'pdf' ? PDF : PNG, { filename: f.name, contentType: f.kind === 'pdf' ? 'application/pdf' : 'image/png' });
-    return this.check(await r, `UPLOAD ${url}`);
+    return this.check(await r, `FORM ${url}`);
   }
 }
 
@@ -96,10 +92,10 @@ export async function applySampleWorkflow(prisma: PrismaClient) {
     const vid = (await qa.get(`${P}/documents/${d.id}`)).document.versions[0].id as string;
     return { id: d.id as string, vid };
   };
-  const tr = (vid: string, payload: Body, file = false) => qa.upload(`${P}/document-versions/${vid}/transition`, payload, file ? [{ name: 'van-ban.pdf', kind: 'pdf' }] : []);
+  const tr = (vid: string, payload: Body) => qa.upload(`${P}/document-versions/${vid}/transition`, payload);
   const sign = (vid: string) => tr(vid, { action: 'SIGN', signerName: 'Lê Thị Hồ Sơ', signerRole: 'PREPARED', signedAt: today() });
   const submit = (vid: string) => tr(vid, { action: 'SUBMIT', submittedAt: today(), submittedTo: 'TVGS (mẫu)', transmittalNo: 'TR-MAU' });
-  const approve = (vid: string, code: 'A' | 'B') => tr(vid, { action: 'APPROVE', approvalCodeId: codes[code], approverName: 'KS. Tư vấn (mẫu)', approvedAt: today(), approvalComments: code === 'B' ? 'Bổ sung chi tiết liên kết vách — xem ghi chú bản vẽ' : undefined }, true);
+  const approve = (vid: string, code: 'A' | 'B') => tr(vid, { action: 'APPROVE', approvalCodeId: codes[code], approverName: 'KS. Tư vấn (mẫu)', approvedAt: today(), approvalComments: code === 'B' ? 'Bổ sung chi tiết liên kết vách — xem ghi chú bản vẽ' : undefined });
 
   await doc('MAT-KEO-01', 'Hồ sơ vật liệu keo silicone (mẫu)', 'MAT'); // Chưa ký
   await sign((await doc('CO-KINH-01', 'CO kính cường lực lô 11/2026 (mẫu)', 'CO')).vid); // Đã ký
@@ -179,11 +175,10 @@ export async function applySampleWorkflow(prisma: PrismaClient) {
       return { templateItemId: it.templateItemId, passed: !failIdx.includes(i), measuredValue: t.resultType === 'PASS_FAIL' ? null : failIdx.includes(i) ? 6 : 1.5, note: failIdx.includes(i) ? 'Lệch so với bản vẽ' : null };
     });
     await gs.put(`${P}/inspection-rounds/${r.id}/items`, { items });
-    for (const it of r.items) if (tpl.find((x) => x.id === it.templateItemId)!.photoRequired) await gs.upload(`${P}/attachments`, null, [{ name: 'anh-kiem-tra.png' }], { entityType: 'inspection_item', entityId: it.id, kind: 'DURING' });
   };
   const conclude = (r: Round, result: 'PASS' | 'FAIL', note?: string) => qa.post(`${P}/inspection-rounds/${r.id}/conclude`, { result, confirm: true, note });
-  const defect = async (who: Actor, positionId: string, body: Body) => (await who.upload(`${P}/defects`, { positionId, ...body }, [{ name: 'anh-loi.png' }])).id as string;
-  const dAct = (who: Actor, id: string, body: Body, file?: 'png' | 'pdf') => who.upload(`${P}/defects/${id}/transition`, body, file ? [{ name: file === 'png' ? 'sau-khac-phuc.png' : 'bb-tvgs.pdf', kind: file }] : []);
+  const defect = async (who: Actor, positionId: string, body: Body) => (await who.upload(`${P}/defects`, { positionId, ...body })).id as string;
+  const dAct = (who: Actor, id: string, body: Body) => who.upload(`${P}/defects/${id}/transition`, body);
   const assign = (id: string, teamId: string, due?: string) => qa.put(`${P}/defects/${id}`, { responsibleOrgId: teamId, assigneeId: uid('gs'), ...(due ? { dueDate: due } : {}) });
   /** Lỗi đi tới trạng thái mong muốn qua đúng các bước. */
   const driveDefect = async (id: string, to: 'NEW' | 'REPORTED' | 'IN_PROGRESS' | 'AWAITING_RECHECK' | 'FIXED' | 'CLOSED', teamId: string, due?: string) => {
@@ -193,7 +188,7 @@ export async function applySampleWorkflow(prisma: PrismaClient) {
     if (to === 'REPORTED') return;
     await dAct(cht, id, { action: 'START' });
     if (to === 'IN_PROGRESS') return;
-    await dAct(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Căn chỉnh lại, bổ sung vít, bơm keo bù' }, 'png');
+    await dAct(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Căn chỉnh lại, bổ sung vít, bơm keo bù' });
     if (to === 'AWAITING_RECHECK') return;
     await dAct(qa, id, { action: 'RECHECK', recheckResult: 'PASS', note: 'Đã kiểm tra lại đạt' });
     if (to === 'FIXED') return;
@@ -246,7 +241,7 @@ export async function applySampleWorkflow(prisma: PrismaClient) {
   const sA = await newInspection('SUPERVISOR', gA, team1.id);
   await qa.post(`${P}/installation-inspections/${sA}/submit`, { submittedAt: today() });
   d = await rounds(sA);
-  for (const [i, r] of d.rounds.entries()) await qa.upload(`${P}/inspection-rounds/${r.id}/supervisor-result`, { result: 'PASS' }, i === 0 ? [{ name: 'bien-ban-tvgs.pdf', kind: 'pdf' }] : []);
+  for (const r of d.rounds) await qa.upload(`${P}/inspection-rounds/${r.id}/supervisor-result`, { result: 'PASS' });
   await qa.post(`${P}/installation-inspections/${sA}/minutes`);
   await signInst(sA, 'PREPARED', 'Lê Thị Hồ Sơ');
   await signInst(sA, 'SUPERVISOR', 'KS. Tư vấn (mẫu)');
@@ -259,7 +254,7 @@ export async function applySampleWorkflow(prisma: PrismaClient) {
   d = await rounds(sC);
   for (const [i, r] of d.rounds.entries()) {
     const id = await defect(qa, r.positionId, { roundId: r.id, source: 'SUPERVISOR', severityId: minor, typeId: dt('FINISH'), description: 'TVGS: khe hở gioăng không đều, vệ sinh lại khung' });
-    await qa.upload(`${P}/inspection-rounds/${r.id}/supervisor-result`, { result: 'FAIL', note: 'Theo biên bản TVGS' }, i === 0 ? [{ name: 'bien-ban-tvgs-yeu-cau.pdf', kind: 'pdf' }] : []);
+    await qa.upload(`${P}/inspection-rounds/${r.id}/supervisor-result`, { result: 'FAIL', note: 'Theo biên bản TVGS' });
     await driveDefect(id, i === 0 ? 'REPORTED' : 'IN_PROGRESS', team2.id);
   }
 
@@ -345,7 +340,7 @@ export async function applySampleWorkflow(prisma: PrismaClient) {
 
   // Lô vật tư nghi vấn: lỗi hàng loạt cho 3 vị trí khác (Mới phát hiện)
   const lot = take(3);
-  await qa.upload(`${P}/defects`, { positionIds: lot.map((p) => p.id), source: 'SUSPECT_LOT', severityId: major, typeId: dt('COLOR'), description: 'Nhôm lô AL-2611-02 nghi sai màu so với bản vẽ — kiểm tra từng vị trí' }, [{ name: 'anh-lo-nghi-van.png' }]);
+  await qa.upload(`${P}/defects`, { positionIds: lot.map((p) => p.id), source: 'SUSPECT_LOT', severityId: major, typeId: dt('COLOR'), description: 'Nhôm lô AL-2611-02 nghi sai màu so với bản vẽ — kiểm tra từng vị trí' });
 
   // Một lỗi đã đóng không gắn phiếu (phát hiện khi đi kiểm tra) + một lỗi đã huỷ (ghi nhầm)
   const extra = take(1)[0];

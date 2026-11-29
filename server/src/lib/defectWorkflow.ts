@@ -76,9 +76,7 @@ export interface DefectState {
 
 export interface DefectActionInput {
   fixMeasure?: string | null;
-  afterFixPhotoCount: number;
   recheckResult?: 'PASS' | 'FAIL' | null;
-  supervisorDocCount: number;
   reason?: string | null;
 }
 
@@ -93,14 +91,10 @@ export function missingForDefectAction(action: DefectAction, d: DefectState, inp
       break;
     case 'SUBMIT_FIX':
       if (!input.fixMeasure?.trim()) m.push({ code: 'fixMeasure', message: 'Nhập biện pháp khắc phục' });
-      if (input.afterFixPhotoCount < 1) m.push({ code: 'afterFixPhoto', message: 'Đính ảnh sau khắc phục' });
       break;
     case 'RECHECK':
       if (!input.recheckResult) m.push({ code: 'recheckResult', message: 'Chọn kết quả kiểm tra lại (Đạt / Không đạt)' });
       if (input.recheckResult === 'FAIL' && !input.reason?.trim()) m.push({ code: 'reason', message: 'Ghi nội dung chưa đạt khi kiểm tra lại' });
-      break;
-    case 'CLOSE':
-      if (d.source === 'SUPERVISOR' && input.supervisorDocCount < 1) m.push({ code: 'supervisorDoc', message: 'Lỗi do tư vấn nêu: đính biên bản xác nhận của tư vấn trước khi đóng' });
       break;
     case 'VOID':
       if (!input.reason?.trim() || input.reason.trim().length < 3) m.push({ code: 'reason', message: 'Nhập lý do huỷ' });
@@ -109,13 +103,12 @@ export function missingForDefectAction(action: DefectAction, d: DefectState, inp
   return m;
 }
 
-/** Điều kiện tạo lỗi mới (mục 7.3): có vị trí, mô tả, mức độ, ít nhất một ảnh. */
-export function missingForCreate(input: { positionId?: string | null; description?: string | null; severityId?: string | null; photoCount: number }): MissingCondition[] {
+/** Điều kiện tạo lỗi mới: có vị trí, mô tả, mức độ (ảnh lỗi lưu bên ngoài hệ thống). */
+export function missingForCreate(input: { positionId?: string | null; description?: string | null; severityId?: string | null }): MissingCondition[] {
   const m: MissingCondition[] = [];
   if (!input.positionId) m.push({ code: 'position', message: 'Chọn vị trí sản phẩm' });
   if (!input.description?.trim()) m.push({ code: 'description', message: 'Nhập mô tả lỗi' });
   if (!input.severityId) m.push({ code: 'severity', message: 'Chọn mức độ lỗi' });
-  if (input.photoCount < 1) m.push({ code: 'photo', message: 'Đính ít nhất một ảnh lỗi' });
   return m;
 }
 

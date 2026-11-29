@@ -6,9 +6,10 @@ import { requirePerm } from '../middleware/auth.js';
 import { logActivity, recordStatusChange } from '../lib/audit.js';
 import { optionalDate, optionalString, pagination, param, q } from '../lib/http.js';
 import { badRequest, blocked, conflict, forbidden, notFound, type MissingCondition } from '../lib/errors.js';
-import { memoryUpload } from '../lib/upload.js';
+import { formOnly } from '../lib/upload.js';
 import { parsePayload, stageFiles } from '../lib/requestFiles.js';
 import { notify } from '../lib/documents.js';
+import { dateRange, parseReportFilter, positionScope, type ReportFilter } from '../lib/progress.js';
 import {
   CRITICAL_SEVERITY_CODE,
   DEFECT_STATUS_LABEL,
@@ -25,7 +26,6 @@ import {
 } from '../lib/defectWorkflow.js';
 
 export const defectsRouter = Router({ mergeParams: true });
-const upload = memoryUpload();
 type Tx = Prisma.TransactionClient;
 const link = (id: string) => `/defects/${id}`;
 
@@ -50,7 +50,7 @@ export const defectInclude = {
 
 // ═════════════════════ Danh sách, thống kê ═════════════════════
 
-function listWhere(req: Request): Prisma.DefectWhereInput {
+export function listWhere(req: Request): Prisma.DefectWhereInput {
   const search = q(req, 'search');
   const statuses = q(req, 'status')?.split(',') as DefectStatus[] | undefined;
   const now = new Date();
@@ -113,9 +113,10 @@ defectsRouter.get('/defects', async (req, res) => {
 });
 
 /** Thống kê lỗi (mục 7.4, 8): theo trạng thái, loại, mức độ, hạng mục, đơn vị, Block, tầng; thời gian khắc phục; xu hướng theo tuần. */
-export async function defectStats(projectId: string) {
+export async function defectStats(projectId: string, f: ReportFilter = {}) {
+  const range = dateRange(f);
   const rows = await prisma.defect.findMany({
-    where: { projectId, voidedAt: null },
+    where: { projectId, voidedAt: null, position: positionScope(projectId, f), ...(range ? { detectedAt: range } : {}) },
     select: {
       status: true,
       dueDate: true,
@@ -183,7 +184,7 @@ export async function defectStats(projectId: string) {
 }
 
 defectsRouter.get('/defect-stats', async (req, res) => {
-  res.json(await defectStats(req.ctx!.project.id));
+  res.json(await defectStats(req.ctx!.project.id, parseReportFilter(req.query as Record<string, unknown>)));
 });
 
 defectsRouter.get('/defects/:id', async (req, res) => {
@@ -265,12 +266,12 @@ async function nextCodes(tx: Tx, projectId: string, n: number) {
  * Tạo lỗi cho một hoặc nhiều vị trí (tạo hàng loạt, ví dụ khi một lô vật tư nghi vấn).
  * Mức Nghiêm trọng tự bật "Chặn trình tư vấn"; hạn khắc phục mặc định theo cấu hình mức độ của dự án.
  */
-defectsRouter.post('/defects', requirePerm('DEFECT_CREATE'), upload.array('files', 10), async (req, res) => {
+defectsRouter.post('/defects', requirePerm('DEFECT_CREATE'), formOnly, async (req, res) => {
   const ctx = req.ctx!;
   const data = createSchema.parse(parsePayload(req));
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   const positionIds = [...new Set(data.positionIds?.length ? data.positionIds : data.positionId ? [data.positionId] : [])];
-  const missing = missingForCreate({ positionId: positionIds[0], description: data.description, severityId: data.severityId, photoCount: files.length });
+  const missing = missingForCreate({ positionId: positionIds[0], description: data.description, severityId: data.severityId });
   if (missing.length) throw blocked('Chưa đủ thông tin ghi nhận lỗi', missing);
   await validateRefs(req, data);
   const positions = await prisma.productPosition.findMany({ where: { id: { in: positionIds }, projectId: ctx.project.id, voidedAt: null } });
@@ -382,7 +383,7 @@ const transitionSchema = z.object({
 
 const FILE_KIND: Partial<Record<DefectAction, string>> = { SUBMIT_FIX: 'AFTER_FIX', RECHECK: 'AFTER_FIX', CLOSE: 'APPROVED' };
 
-defectsRouter.post('/defects/:id/transition', upload.array('files', 10), async (req, res) => {
+defectsRouter.post('/defects/:id/transition', formOnly, async (req, res) => {
   const ctx = req.ctx!;
   const body = transitionSchema.parse(parsePayload(req));
   const d = await prisma.defect.findFirst({ where: { id: param(req, 'id'), projectId: ctx.project.id }, include: { position: true } });
@@ -394,15 +395,9 @@ defectsRouter.post('/defects/:id/transition', upload.array('files', 10), async (
   }
   ctx.require(RULES[action].permission);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
-  const [afterFix, supervisorDocs] = await Promise.all([
-    prisma.attachment.count({ where: { entityType: 'defect', entityId: d.id, kind: 'AFTER_FIX', voidedAt: null } }),
-    prisma.attachment.count({ where: { entityType: 'defect', entityId: d.id, kind: 'APPROVED', voidedAt: null } }),
-  ]);
   const missing = missingForDefectAction(action, d, {
     fixMeasure: body.fixMeasure ?? d.fixMeasure,
-    afterFixPhotoCount: afterFix + (action === 'SUBMIT_FIX' ? files.length : 0),
     recheckResult: body.recheckResult ?? null,
-    supervisorDocCount: supervisorDocs + (action === 'CLOSE' ? files.length : 0),
     reason: body.reason ?? body.note,
   });
   if (missing.length) throw blocked('Chưa đủ điều kiện', missing.map((m) => ({ ...m, link: m.link ?? link(d.id) })));

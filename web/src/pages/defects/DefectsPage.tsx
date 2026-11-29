@@ -7,6 +7,7 @@ import { api, qs, type Paged } from '../../lib/api';
 import { useProject } from '../../lib/project';
 import { Badge, Button, Card, EmptyState, ErrorBox, Modal, PageHeader, Pagination, Spinner, StatCard, StatusBadge } from '../../components/ui';
 import { DefectFormModal, type DefectDefaults } from '../../components/DefectForm';
+import { ExportButton, SavedFilters } from '../../components/reporting';
 import { DEFECT_SOURCE, DEFECT_STATUS, SEVERITY_TONE, fmtDate } from '../../lib/labels';
 import type { BlockNode, Category, DefectItem, Org, Position } from '../../lib/types';
 
@@ -80,6 +81,8 @@ export function DefectsPage() {
         subtitle="Mỗi lỗi gắn với một vị trí sản phẩm. Lỗi phát hiện và lỗi đã khắc phục được phân biệt rõ: Đã khắc phục chỉ đặt sau khi QA/QC kiểm tra lại đạt."
         actions={
           <>
+            <SavedFilters page="defects" />
+            <ExportButton path="defects" params={filters} />
             <Link to={printUrl('responsible')} target="_blank"><Button variant="secondary" size="sm" icon={<Printer className="h-4 w-4" />}>In theo đội</Button></Link>
             <Link to={printUrl('floor')} target="_blank"><Button variant="secondary" size="sm" icon={<Printer className="h-4 w-4" />}>In theo tầng</Button></Link>
             {can('DEFECT_CREATE') && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setPicking(true)}>Ghi nhận lỗi</Button>}

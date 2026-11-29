@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
-import { ArrowLeft, Ban, Camera, CheckCircle2, Circle, Images, MessageSquareWarning, RotateCcw, Save, XCircle } from 'lucide-react';
+import { ArrowLeft, Ban, CheckCircle2, Circle, MessageSquareWarning, RotateCcw, Save, XCircle } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import { useProject } from '../../lib/project';
 import { useToast } from '../../components/Toast';
-import { AttachmentsPanel } from '../../components/Attachments';
 import { Badge, Button, Card, ConfirmDialog, ErrorBox, Field, MissingList, Modal, PageHeader, Spinner, StatusBadge } from '../../components/ui';
 import {
   APPROVAL_GROUP,
@@ -34,8 +33,6 @@ interface Detail {
   signatures: Signature[];
   requiredRoles: string[];
   missingRoles: string[];
-  fieldTestWorkItems: string[];
-  fieldTests: Record<string, number>;
   history: { id: string; entityType: string; field: string; fromStatus?: string | null; toStatus: string; userName?: string | null; role?: string | null; note?: string | null; createdAt: string }[];
 }
 const today = () => new Date().toISOString().slice(0, 10);
@@ -99,7 +96,7 @@ export function InstallationInspectionDetailPage() {
         { label: 'Ký đủ các bên', done: m.signStatus === 'SIGNED_ALL' },
       ]
     : [
-        { label: 'Điền checklist, ảnh', done: [...byPosition.values()].every((rs) => latestOf(rs).items.every((i) => i.passed !== null)) },
+        { label: 'Điền checklist', done: [...byPosition.values()].every((rs) => latestOf(rs).items.every((i) => i.passed !== null)) },
         { label: 'Kết luận từng vị trí', done: [...byPosition.values()].every((rs) => latestOf(rs).result !== 'PENDING') },
         { label: 'Khắc phục & kiểm tra lại (nếu không đạt)', done: allPassed },
         { label: 'Lập biên bản', done: m.signStatus !== 'NOT_CREATED' },
@@ -122,6 +119,7 @@ export function InstallationInspectionDetailPage() {
         }
         actions={
           <>
+            <Link to={`/inspections/installation/${m.id}/print`} target="_blank"><Button variant="secondary" size="sm">In biên bản</Button></Link>
             {!voided && can('VOID_SIGNED') && <Button variant="ghost" size="sm" onClick={() => setVoiding(true)}>Huỷ phiếu</Button>}
             {!voided && m.signStatus === 'NOT_CREATED' && !m.submittedAt && can('DELETE_UNSIGNED', m.createdById) && <Button variant="ghost" size="sm" onClick={() => window.confirm(`Xoá phiếu ${m.code}?`) && del.mutate()}>Xoá</Button>}
           </>
@@ -181,8 +179,6 @@ export function InstallationInspectionDetailPage() {
               inspection={m}
               rounds={rounds}
               voided={voided}
-              fieldTestRequired={d!.fieldTestWorkItems.includes(rounds[0].position.productType.workItem.code)}
-              fieldTests={d!.fieldTests[rounds[0].positionId] ?? 0}
               onChanged={refresh}
               onBlocked={setBlockedErr}
             />
@@ -231,10 +227,6 @@ export function InstallationInspectionDetailPage() {
                 ))}
               </ul>
             </div>
-          </Card>
-
-          <Card title="Ảnh, biên bản và file của phiếu">
-            <AttachmentsPanel entityType="installation_inspection" entityId={m.id} kinds={['PHOTO', 'MINUTES', 'OTHER']} canUpload={!voided} />
           </Card>
 
           <Card title="Lịch sử">
@@ -325,16 +317,12 @@ function PositionRounds({
   inspection,
   rounds,
   voided,
-  fieldTestRequired,
-  fieldTests,
   onChanged,
   onBlocked,
 }: {
   inspection: InstallationInspection;
   rounds: InspectionRound[];
   voided: boolean;
-  fieldTestRequired: boolean;
-  fieldTests: number;
   onChanged: () => void;
   onBlocked: (e: ApiError) => void;
 }) {
@@ -362,11 +350,6 @@ function PositionRounds({
         </div>
       }
     >
-      {fieldTestRequired && (
-        <p className={clsx('mb-3 rounded-md p-2 text-xs', fieldTests ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800')}>
-          Dự án yêu cầu biên bản thử nghiệm hiện trường cho hạng mục này: {fieldTests ? `đã có ${fieldTests} file` : 'chưa có — đính tại trang vị trí trước khi trình tư vấn'}.
-        </p>
-      )}
       {!isLatest && <p className="mb-3 rounded-md bg-slate-100 p-2 text-xs text-slate-600">Đang xem lần {r.roundNo} — kết quả lần này được giữ nguyên, không sửa được.</p>}
       <RoundView inspection={inspection} round={r} isLatest={isLatest} voided={voided} onChanged={onChanged} onBlocked={onBlocked} />
     </Card>
@@ -440,7 +423,6 @@ function RoundView({ inspection, round: r, isLatest, voided, onChanged, onBlocke
                 value={v}
                 editable={editable}
                 onChange={(patch) => setItem(it.templateItemId, patch)}
-                onPhoto={onChanged}
                 defects={r.defects.filter((x) => x.description && it.passed === false).length}
                 onRecordDefect={
                   canRecordDefect && v.passed === false
@@ -533,7 +515,6 @@ function ItemCard({
   value,
   editable,
   onChange,
-  onPhoto,
   onRecordDefect,
 }: {
   onRecordDefect?: () => void;
@@ -543,7 +524,6 @@ function ItemCard({
   value: { measuredValue: string; passed: boolean | null; note: string };
   editable: boolean;
   onChange: (patch: Partial<{ measuredValue: string; passed: boolean | null; note: string }>) => void;
-  onPhoto: () => void;
 }) {
   const measured = t.resultType !== 'PASS_FAIL';
   // Gợi ý theo dung sai đã nhập (nếu có) — chỉ gợi ý, người kiểm tra bấm Đạt/Không đạt
@@ -565,7 +545,6 @@ function ItemCard({
             {measured && ` · Yêu cầu: ${toleranceText(t)}`}
           </div>
         </div>
-        <PhotoButton entityId={item.id} count={item.photoCount} required={t.photoRequired} disabled={!editable} onDone={onPhoto} />
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {measured && (
@@ -612,51 +591,6 @@ function ItemCard({
   );
 }
 
-/** Chụp ảnh trực tiếp từ camera (điện thoại) gắn vào tiêu chí / lần kiểm tra; ghi giờ chụp, GPS nếu có. */
-function PhotoButton({ entityId, entityType = 'inspection_item', kind = 'DURING', count, required, disabled, onDone }: { entityId: string; entityType?: string; kind?: string; count: number; required?: boolean; disabled?: boolean; onDone: () => void }) {
-  const { projectId } = useProject();
-  const toast = useToast();
-  const ref = useRef<HTMLInputElement>(null);
-  const [view, setView] = useState(false);
-  const upload = useMutation({
-    mutationFn: async (files: FileList) => {
-      const pos = await new Promise<GeolocationPosition | null>((res) => (navigator.geolocation ? navigator.geolocation.getCurrentPosition(res, () => res(null), { timeout: 4000 }) : res(null)));
-      const fd = new FormData();
-      fd.append('entityType', entityType);
-      fd.append('entityId', entityId);
-      fd.append('kind', kind);
-      fd.append('takenAt', new Date().toISOString());
-      if (pos) {
-        fd.append('gpsLat', String(pos.coords.latitude));
-        fd.append('gpsLng', String(pos.coords.longitude));
-      }
-      Array.from(files).forEach((f) => fd.append('files', f));
-      return api.upload(`/projects/${projectId}/attachments`, fd);
-    },
-    onSuccess: () => {
-      toast.success('Đã tải ảnh');
-      onDone();
-    },
-    onError: toast.error,
-  });
-  return (
-    <div className="flex items-center gap-1">
-      <button className={clsx('flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs', required && count === 0 ? 'border-amber-400 text-amber-800' : 'border-slate-300 text-slate-600')} onClick={() => setView(true)} title="Xem ảnh">
-        <Images className="h-4 w-4" /> {count}{required && count === 0 ? ' (bắt buộc)' : ''}
-      </button>
-      {!disabled && (
-        <button className="flex items-center gap-1 rounded-md bg-brand-600 px-2 py-1.5 text-xs text-white hover:bg-brand-700" onClick={() => ref.current?.click()} disabled={upload.isPending}>
-          <Camera className="h-4 w-4" /> {upload.isPending ? '...' : 'Chụp'}
-        </button>
-      )}
-      <input ref={ref} type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) upload.mutate(e.target.files); e.target.value = ''; }} />
-      <Modal open={view} onClose={() => setView(false)} title="Ảnh" size="lg">
-        <AttachmentsPanel entityType={entityType} entityId={entityId} kinds={[kind]} canUpload={!disabled} />
-      </Modal>
-    </div>
-  );
-}
-
 function FixBox({ round: r, onReported, onRecheck, onError }: { round: InspectionRound; onReported: () => void; onRecheck: () => void; onError: (e: unknown) => void }) {
   const { projectId, can } = useProject();
   const toast = useToast();
@@ -675,7 +609,7 @@ function FixBox({ round: r, onReported, onRecheck, onError }: { round: Inspectio
       {!r.fixReportedAt ? (
         <div className="space-y-2">
           <p className="text-amber-900">
-            Từng lỗi đi qua: giao việc → khắc phục (biện pháp + ảnh sau khắc phục) → <b>Chờ kiểm tra lại</b>. Khi mọi lỗi đã ở "Chờ kiểm tra lại", báo đã khắc phục cho vị trí:
+            Từng lỗi đi qua: giao việc → khắc phục (biện pháp khắc phục) → <b>Chờ kiểm tra lại</b>. Khi mọi lỗi đã ở "Chờ kiểm tra lại", báo đã khắc phục cho vị trí:
             {' '}
             {r.defects.filter((x) => !['AWAITING_RECHECK', 'FIXED', 'CLOSED'].includes(x.status)).length === 0 ? <b>đủ điều kiện</b> : <>còn {r.defects.filter((x) => !['AWAITING_RECHECK', 'FIXED', 'CLOSED'].includes(x.status)).map((x) => x.code).join(', ')}</>}
           </p>
@@ -732,12 +666,10 @@ function SupervisorModal({ round: r, result, onClose, onDone, onBlocked }: { rou
   const { projectId } = useProject();
   const toast = useToast();
   const [note, setNote] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
   const mu = useMutation({
     mutationFn: () => {
       const fd = new FormData();
       fd.append('payload', JSON.stringify({ result, note }));
-      files.forEach((f) => fd.append('files', f));
       return api.upload(`/projects/${projectId}/inspection-rounds/${r.id}/supervisor-result`, fd);
     },
     onSuccess: () => {
@@ -755,9 +687,6 @@ function SupervisorModal({ round: r, result, onClose, onDone, onBlocked }: { rou
   return (
     <Modal open onClose={onClose} title={`Kết quả tư vấn — ${r.position.code}: ${result === 'PASS' ? 'Đạt' : 'Yêu cầu khắc phục'}`} footer={<><Button variant="secondary" onClick={onClose}>Huỷ bỏ</Button><Button loading={mu.isPending} onClick={() => mu.mutate()}>Lưu</Button></>}>
       <div className="space-y-3 text-sm">
-        <Field label="Biên bản / văn bản có chữ ký tư vấn" hint="Bắt buộc với lần ghi nhận đầu tiên của phiếu">
-          <input type="file" multiple accept=".pdf,image/*" className="input py-1.5" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
-        </Field>
         {result === 'FAIL' && (r.defects.filter((x) => x.source === 'SUPERVISOR').length === 0 ? (
           <p className="rounded-md bg-red-50 p-2 text-red-800">Chưa ghi yêu cầu của tư vấn thành lỗi. Đóng cửa sổ này, bấm "Ghi yêu cầu của tư vấn (lỗi)" trước.</p>
         ) : (
@@ -775,12 +704,10 @@ function SignModal({ id, roles, onClose, onDone }: { id: string; roles: string[]
   const { projectId } = useProject();
   const toast = useToast();
   const [f, setF] = useState({ signerName: '', organization: '', signRole: roles[0] ?? 'PREPARED', signedAt: today(), method: 'WET_SCAN' });
-  const [file, setFile] = useState<File | null>(null);
   const mu = useMutation({
     mutationFn: () => {
       const fd = new FormData();
       fd.append('payload', JSON.stringify(f));
-      if (file) fd.append('file', file);
       return api.upload<{ signStatus: string }>(`/projects/${projectId}/installation-inspections/${id}/signatures`, fd);
     },
     onSuccess: (r) => {
@@ -807,7 +734,6 @@ function SignModal({ id, roles, onClose, onDone }: { id: string; roles: string[]
             {Object.entries(SIGN_METHOD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </Field>
-        <Field label="Bản scan biên bản"><input type="file" accept=".pdf,image/*" className="input py-1.5" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field>
       </div>
     </Modal>
   );

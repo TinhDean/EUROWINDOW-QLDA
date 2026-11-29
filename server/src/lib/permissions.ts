@@ -28,7 +28,6 @@ export const ACTIONS = [
   'VOID_SIGNED',
   'STATUS_CORRECTION', // Sửa nhầm trạng thái
   'REPORT_VIEW',
-  'UPLOAD',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 export type Grant = boolean | 'own' | 'lead';
@@ -59,7 +58,6 @@ export const DEFAULT_MATRIX: Record<ProjectRole, Record<Action, Grant>> = {
     DEFECT_VOID: true,
     VOID_SIGNED: true,
     REPORT_VIEW: true,
-    UPLOAD: true,
   },
   DOCUMENT_CONTROL: {
     ...fill(false),
@@ -80,7 +78,6 @@ export const DEFAULT_MATRIX: Record<ProjectRole, Record<Action, Grant>> = {
     PROJECT_STRUCTURE: true,
     DELETE_UNSIGNED: 'own',
     REPORT_VIEW: true,
-    UPLOAD: true,
   },
   SITE_SUPERVISOR: {
     ...fill(false),
@@ -91,7 +88,6 @@ export const DEFAULT_MATRIX: Record<ProjectRole, Record<Action, Grant>> = {
     DEFECT_FIX_UPDATE: true,
     DELETE_UNSIGNED: 'own',
     REPORT_VIEW: true,
-    UPLOAD: true,
   },
 };
 

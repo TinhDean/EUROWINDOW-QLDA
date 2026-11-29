@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { DefectStatus } from '@prisma/client';
-import { api, buildImportFile, setupProject } from './helpers.js';
+import { api, importRows, setupProject } from './helpers.js';
 import { defaultDueDate, isOverdue, missingForCreate, targetFor, type DefectAction } from '../src/lib/defectWorkflow.js';
 import { notifyOverdueDefects } from '../src/routes/defects.js';
 import { prisma } from '../src/db.js';
@@ -18,7 +18,8 @@ const pdf = Buffer.from('%PDF-1.4\n%%EOF');
 const today = new Date().toISOString().slice(0, 10);
 const base = () => `/api/projects/${P}`;
 
-function create(u: Api, payload: object, photos = 1) {
+/** photos > 0 chỉ dùng để kiểm tra hệ thống từ chối file (ảnh lưu bên ngoài). */
+function create(u: Api, payload: object, photos = 0) {
   let r = u.upload(`${base()}/defects`).field('payload', JSON.stringify(payload));
   for (let i = 0; i < photos; i++) r = r.attach('files', png, { filename: `loi-${i}.png`, contentType: 'image/png' });
   return r;
@@ -41,9 +42,7 @@ beforeAll(async () => {
   workItemCUA = (await qaqc.get('/api/categories?type=WORK_ITEM')).body.items.find((c: { code: string }) => c.code === 'CUA').id;
   gsUserId = (await admin.get('/api/users?pageSize=100')).body.items.find((u: { email: string }) => u.email === 'gs@eurowindow.local').id;
   await admin.put(base(), { defectDueDays: { CRITICAL: 2, MAJOR: 5, MINOR: 10 } });
-  const file = await buildImportFile([{ block: '1', floor: '2', area: 'B1', workItem: 'Cửa nhôm kính', product: 'D1', quantity: 5 }]);
-  const pv = await qaqc.upload(`${base()}/imports/preview`).attach('file', file, 'vt.xlsx');
-  await qaqc.post(`${base()}/imports/commit`, { attachmentId: pv.body.attachmentId });
+  await importRows(qaqc, P, [{ block: '1', floor: '2', area: 'B1', workItem: 'Cửa nhôm kính', product: 'D1', quantity: 5 }]);
   positions = (await qaqc.get(`${base()}/positions`)).body.items;
 });
 
@@ -66,8 +65,8 @@ describe('Bảng chuyển trạng thái lỗi (hàm thuần)', () => {
     const toFixed = ALL.flatMap((s) => (['REPORT', 'START', 'SUBMIT_FIX', 'CLOSE', 'VOID'] as DefectAction[]).map((a) => targetFor(a, s)));
     expect(toFixed).not.toContain('FIXED');
   });
-  it('tạo lỗi cần vị trí, mô tả, mức độ, ít nhất một ảnh', () => {
-    expect(missingForCreate({ positionId: null, description: '', severityId: null, photoCount: 0 }).map((m) => m.code)).toEqual(['position', 'description', 'severity', 'photo']);
+  it('tạo lỗi cần vị trí, mô tả, mức độ (không còn bắt buộc ảnh)', () => {
+    expect(missingForCreate({ positionId: null, description: '', severityId: null }).map((m) => m.code)).toEqual(['position', 'description', 'severity']);
   });
   it('hạn mặc định theo cấu hình dự án; chỉ quá hạn khi còn chờ xử lý', () => {
     const d = new Date('2026-01-01T08:00:00Z');
@@ -80,8 +79,8 @@ describe('Bảng chuyển trạng thái lỗi (hàm thuần)', () => {
 });
 
 describe('Lỗi qua API', () => {
-  it('ghi nhận: thiếu ảnh bị chặn; mức Nghiêm trọng tự chặn trình tư vấn; hạn mặc định theo mức độ', async () => {
-    expect((await create(gs, { positionId: positions[0].id, severityId: sev.MAJOR, description: 'Thiếu vít' }, 0)).status).toBe(422);
+  it('ghi nhận: gửi kèm ảnh bị từ chối; mức Nghiêm trọng tự chặn trình tư vấn; hạn mặc định theo mức độ', async () => {
+    expect((await create(gs, { positionId: positions[0].id, severityId: sev.MAJOR, description: 'Thiếu vít' }, 1)).status).toBe(400);
     expect((await create(gdda, { positionId: positions[0].id, severityId: sev.MAJOR, description: 'x' })).status).toBe(403);
     const c = await create(gs, { positionId: positions[0].id, severityId: sev.CRITICAL, typeId, description: 'Khung không thẳng đứng', locationNote: 'Cạnh trái' });
     expect(c.status).toBe(201);
@@ -104,9 +103,9 @@ describe('Lỗi qua API', () => {
     await assign(id);
     expect((await act(cht, id, { action: 'REPORT' })).status).toBe(200); // CHT giao lỗi được
     expect((await act(gs, id, { action: 'START' })).status).toBe(200);
-    // Báo đã khắc phục cần biện pháp + ảnh sau khắc phục
-    expect((await act(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Bơm lại keo' })).body.missing[0].code).toBe('afterFixPhoto');
-    expect((await act(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Bơm lại keo' }, 'png')).status).toBe(200);
+    // Báo đã khắc phục cần biện pháp (ảnh sau khắc phục lưu bên ngoài)
+    expect((await act(gs, id, { action: 'SUBMIT_FIX' })).body.missing[0].code).toBe('fixMeasure');
+    expect((await act(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Bơm lại keo' })).status).toBe(200);
     // GS / CHT không kiểm tra lại được
     expect((await act(gs, id, { action: 'RECHECK', recheckResult: 'PASS' })).status).toBe(403);
     expect((await act(cht, id, { action: 'RECHECK', recheckResult: 'PASS' })).status).toBe(403);
@@ -114,7 +113,7 @@ describe('Lỗi qua API', () => {
     expect((await act(qaqc, id, { action: 'RECHECK', recheckResult: 'FAIL', reason: 'Keo còn hở góc trên' })).status).toBe(200);
     let d = await get(id);
     expect(d).toMatchObject({ status: 'IN_PROGRESS', fixCount: 1, lastRecheckResult: 'FAIL' });
-    await act(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Bơm bổ sung góc trên' }, 'png');
+    await act(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Bơm bổ sung góc trên' });
     // Bấm "kiểm tra lại" hai lần cùng lúc: chỉ một lần được ghi
     const both = await Promise.all([act(qaqc, id, { action: 'RECHECK', recheckResult: 'PASS' }), act(qaqc, id, { action: 'RECHECK', recheckResult: 'PASS' })]);
     expect(both.map((x) => x.status).sort()).toEqual([200, expect.any(Number)]);
@@ -130,15 +129,14 @@ describe('Lỗi qua API', () => {
     expect((await act(qaqc, id, { action: 'VOID', reason: 'thử' })).status).toBe(422);
   });
 
-  it('lỗi do tư vấn nêu: đóng cần biên bản xác nhận của tư vấn', async () => {
+  it('lỗi do tư vấn nêu: đóng không còn chờ file biên bản tư vấn', async () => {
     const id = (await create(qaqc, { positionId: positions[2].id, source: 'SUPERVISOR', severityId: sev.MINOR, description: 'TVGS: vệ sinh khung' })).body.id;
     await assign(id);
     await act(qaqc, id, { action: 'REPORT' });
     await act(gs, id, { action: 'START' });
-    await act(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Vệ sinh' }, 'png');
+    await act(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Vệ sinh' });
     await act(qaqc, id, { action: 'RECHECK', recheckResult: 'PASS' });
-    expect((await act(qaqc, id, { action: 'CLOSE' })).body.missing[0].code).toBe('supervisorDoc');
-    expect((await act(qaqc, id, { action: 'CLOSE' }, 'pdf')).status).toBe(200);
+    expect((await act(qaqc, id, { action: 'CLOSE' })).status).toBe(200);
   });
 
   it('huỷ lỗi ghi nhầm: Chỉ huy trưởng hoặc trưởng bộ phận hồ sơ, có lý do; GS không được', async () => {
@@ -149,11 +147,11 @@ describe('Lỗi qua API', () => {
     expect(await prisma.defect.count({ where: { id } })).toBe(1); // không xoá cứng
   });
 
-  it('tạo hàng loạt cho nhiều vị trí (ví dụ lô vật tư nghi vấn) — mỗi lỗi có ảnh riêng', async () => {
+  it('tạo hàng loạt cho nhiều vị trí (ví dụ lô vật tư nghi vấn) — mỗi vị trí một lỗi riêng', async () => {
     const r = await create(qaqc, { positionIds: positions.slice(0, 3).map((p) => p.id), source: 'SUSPECT_LOT', severityId: sev.MAJOR, description: 'Kính lô GL-2611-07 nghi vấn bọt khí' });
     expect(r.status).toBe(201);
     expect(r.body.count).toBe(3);
-    for (const d of r.body.items) expect(await prisma.attachment.count({ where: { entityType: 'defect', entityId: d.id, kind: 'DEFECT' } })).toBe(1);
+    expect(new Set(r.body.items.map((d: { positionId: string }) => d.positionId)).size).toBe(3);
   });
 
   it('quá hạn: hiện trong lọc và thống kê; thông báo cho người xử lý một lần', async () => {
@@ -193,7 +191,7 @@ describe('[Điều kiện hoàn thành] vị trí còn lỗi nghiêm trọng kh�
     await assign(critical);
     await act(qaqc, critical, { action: 'REPORT' });
     await act(gs, critical, { action: 'START' });
-    await act(gs, critical, { action: 'SUBMIT_FIX', fixMeasure: 'Thay kính' }, 'png');
+    await act(gs, critical, { action: 'SUBMIT_FIX', fixMeasure: 'Thay kính' });
     await act(qaqc, critical, { action: 'RECHECK', recheckResult: 'PASS' });
     expect((await qaqc.post(`${base()}/installation-inspections/${S}/submit`, { submittedAt: today })).status).toBe(422);
     await act(qaqc, critical, { action: 'CLOSE' });

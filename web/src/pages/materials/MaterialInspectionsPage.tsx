@@ -8,6 +8,7 @@ import { useToast } from '../../components/Toast';
 import { Button, Card, EmptyState, ErrorBox, Field, Modal, PageHeader, Pagination, Spinner, StatCard, StatusBadge } from '../../components/ui';
 import { MAT_INSPECTION_STATUS, MINUTES_SIGN_STATUS, SUPERVISOR_STATUS, fmtDate, fmtQty } from '../../lib/labels';
 import type { BlockNode, Category, MaterialInspection, Org } from '../../lib/types';
+import { ExportButton, SavedFilters } from '../../components/reporting';
 
 const FILTERS = ['search', 'lotNo', 'supplierId', 'blockId', 'materialTypeId', 'inspectionStatus', 'signStatus', 'approvalStatus', 'from', 'to', 'quarantined', 'dispositionType'] as const;
 
@@ -53,7 +54,13 @@ export function MaterialInspectionsPage() {
       <PageHeader
         title="Nghiệm thu vật liệu đầu vào"
         subtitle="Kiểm tra vật tư nhập về trước khi đưa vào thi công. Chỉ lô Đạt (hoặc chấp nhận có điều kiện) và biên bản đã ký đủ mới được phép sử dụng."
-        actions={can('INSPECTION_CREATE') && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>Tạo phiếu</Button>}
+        actions={
+          <>
+            <SavedFilters page="materials" />
+            <ExportButton path="material-inspections" params={filters} />
+            {can('INSPECTION_CREATE') && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>Tạo phiếu</Button>}
+          </>
+        }
       />
       {s && (
         <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">

@@ -1,6 +1,5 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useProject } from '../lib/project';
 import { useToast } from './Toast';
@@ -20,15 +19,13 @@ export interface DefectDefaults {
 }
 
 /**
- * Ghi nhận lỗi (mục 7.1). Bắt buộc: vị trí, mô tả, mức độ, ít nhất một ảnh (chụp trực tiếp trên điện thoại).
+ * Ghi nhận lỗi (mục 7.1). Bắt buộc: vị trí, mô tả, mức độ. Ảnh lỗi lưu bên ngoài hệ thống.
  * Dùng cho: tiêu chí không đạt trong phiếu, yêu cầu của tư vấn, trang vị trí, trang quản lý lỗi, tạo hàng loạt.
  */
 export function DefectFormModal({ defaults, onClose, onCreated }: { defaults: DefectDefaults; onClose: () => void; onCreated?: (ids: string[]) => void }) {
   const { projectId, project, can } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
-  const camRef = useRef<HTMLInputElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const sevQ = useQuery({ queryKey: ['categories', 'DEFECT_SEVERITY'], queryFn: () => api.get<{ items: Category[] }>('/categories', { type: 'DEFECT_SEVERITY', active: true }) });
   const typeQ = useQuery({ queryKey: ['categories', 'DEFECT_TYPE'], queryFn: () => api.get<{ items: Category[] }>('/categories', { type: 'DEFECT_TYPE', active: true }) });
   const orgQ = useQuery({ queryKey: ['organizations'], queryFn: () => api.get<{ items: Org[] }>('/organizations') });
@@ -47,7 +44,6 @@ export function DefectFormModal({ defaults, onClose, onCreated }: { defaults: De
     dueDate: '',
     blocksSubmission: false,
   });
-  const [files, setFiles] = useState<File[]>([]);
   const [err, setErr] = useState<ApiError | null>(null);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF((s) => ({ ...s, [k]: e.target.value }));
   const severity = sevQ.data?.items.find((s) => s.id === f.severityId);
@@ -76,7 +72,6 @@ export function DefectFormModal({ defaults, onClose, onCreated }: { defaults: De
           ...(f.blocksSubmission ? { blocksSubmission: true } : {}),
         }),
       );
-      files.forEach((x) => fd.append('files', x));
       return api.upload<{ id?: string; code?: string; items?: { id: string }[]; count?: number }>(`/projects/${projectId}/defects`, fd);
     },
     onSuccess: (r) => {
@@ -158,21 +153,6 @@ export function DefectFormModal({ defaults, onClose, onCreated }: { defaults: De
             <input type="checkbox" checked={f.blocksSubmission} onChange={(e) => setF({ ...f, blocksSubmission: e.target.checked })} /> Chặn trình tư vấn cho vị trí khi lỗi chưa đóng
           </label>
         )}
-        <div>
-          <div className="label">Ảnh lỗi <span className="text-red-600">*</span> (tự ghi thời gian chụp)</div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button icon={<Camera className="h-4 w-4" />} onClick={() => camRef.current?.click()}>Chụp ảnh</Button>
-            <Button variant="secondary" onClick={() => fileRef.current?.click()}>Chọn file</Button>
-            <input ref={camRef} type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={(e) => { setFiles((s) => [...s, ...Array.from(e.target.files ?? [])]); e.target.value = ''; }} />
-            <input ref={fileRef} type="file" accept="image/*,.pdf" multiple className="hidden" onChange={(e) => { setFiles((s) => [...s, ...Array.from(e.target.files ?? [])]); e.target.value = ''; }} />
-            {files.map((x, i) => (
-              <span key={i} className="flex items-center gap-1 rounded bg-slate-100 px-2 py-1 text-xs">
-                {x.name}
-                <button onClick={() => setFiles((s) => s.filter((_, j) => j !== i))} aria-label="Bỏ ảnh"><X className="h-3 w-3" /></button>
-              </span>
-            ))}
-          </div>
-        </div>
         {err && (
           <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
             {err.message}

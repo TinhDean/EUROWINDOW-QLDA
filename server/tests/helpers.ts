@@ -1,5 +1,4 @@
 import request from 'supertest';
-import ExcelJS from 'exceljs';
 import { createApp } from '../src/app.js';
 
 export const app = createApp();
@@ -50,12 +49,12 @@ export async function setupProject(prefix: string) {
 }
 
 /** Tạo file Excel nhập vị trí từ các dòng dữ liệu. */
-export async function buildImportFile(rows: Record<string, string | number>[]) {
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('Vi tri');
-  const headers = ['Block *', 'Tầng *', 'Khu vực *', 'Trục', 'Hạng mục *', 'Mã sản phẩm *', 'Số lượng', 'STT', 'Kích thước thiết kế', 'Bản vẽ tham chiếu', 'Ghi chú', 'Mã vị trí (tuỳ chọn)'];
-  const keys = ['block', 'floor', 'area', 'axis', 'workItem', 'product', 'quantity', 'seq', 'designSize', 'drawingRef', 'note', 'code'];
-  ws.addRow(headers);
-  for (const r of rows) ws.addRow(keys.map((k) => r[k] ?? ''));
-  return Buffer.from(await wb.xlsx.writeBuffer());
+/** Nhập vị trí qua bảng trên web: kiểm tra → xác nhận với đúng danh sách mã đã xem trước. */
+export async function importRows(user: ReturnType<typeof api>, projectId: string, rows: Record<string, string | number>[]) {
+  const pv = await user.post(`/api/projects/${projectId}/imports/preview`, { rows });
+  if (pv.status !== 200) throw new Error(`preview ${pv.status} ${JSON.stringify(pv.body)}`);
+  const codes = pv.body.items.filter((i: { status: string }) => i.status === 'VALID').map((i: { code: string }) => i.code);
+  const cm = await user.post(`/api/projects/${projectId}/imports/commit`, { rows, codes });
+  if (cm.status !== 201) throw new Error(`commit ${cm.status} ${JSON.stringify(cm.body)}`);
+  return cm.body as { id: string; createdRows: number };
 }

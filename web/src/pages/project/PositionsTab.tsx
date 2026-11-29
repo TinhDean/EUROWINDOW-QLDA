@@ -6,10 +6,11 @@ import { api, type Paged } from '../../lib/api';
 import { useProject } from '../../lib/project';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, EmptyState, ErrorBox, Field, Modal, Pagination, Spinner, StatusBadge } from '../../components/ui';
-import { CONSTRUCTION_STATUS, QUALITY_STATUS, SIGN_STATUS, SITE_STATUS, progressLabel } from '../../lib/labels';
+import { CONSTRUCTION_STATUS, PROGRESS, QUALITY_STATUS, SIGN_STATUS, SITE_STATUS, progressLabel } from '../../lib/labels';
+import { ExportButton, SavedFilters } from '../../components/reporting';
 import type { BlockNode, Category, Position, ProductType } from '../../lib/types';
 
-const FILTER_KEYS = ['search', 'blockId', 'floorId', 'areaId', 'productTypeId', 'workItemId', 'siteStatus', 'constructionStatus', 'qualityStatus', 'signStatus', 'completed', 'importId'] as const;
+const FILTER_KEYS = ['search', 'blockId', 'floorId', 'areaId', 'productTypeId', 'workItemId', 'siteStatus', 'constructionStatus', 'qualityStatus', 'signStatus', 'completed', 'importId', 'progress'] as const;
 
 export function PositionsTab() {
   const { projectId, can } = useProject();
@@ -78,10 +79,15 @@ export function PositionsTab() {
               Xoá lọc ({activeFilters})
             </Button>
           )}
+          <SavedFilters page="positions" />
+          <ExportButton path="positions" params={filters} />
           {can('PROJECT_STRUCTURE') && (
-            <Button icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>
-              Thêm vị trí
-            </Button>
+            <>
+              <Button variant="secondary" onClick={() => navigate('/project?tab=import')}>Thêm hàng loạt</Button>
+              <Button icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>
+                Thêm vị trí
+              </Button>
+            </>
           )}
         </div>
         <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8">
@@ -119,10 +125,11 @@ export function PositionsTab() {
           {statusSelect('constructionStatus', 'Thi công', CONSTRUCTION_STATUS)}
           {statusSelect('qualityStatus', 'Chất lượng', QUALITY_STATUS)}
         </div>
-        {(filters.completed || filters.importId || filters.signStatus) && (
+        {(filters.completed || filters.importId || filters.signStatus || filters.progress) && (
           <div className="flex flex-wrap gap-2 text-xs">
             {filters.completed && <Badge tone="green">Chỉ vị trí Hoàn thành</Badge>}
-            {filters.importId && <Badge tone="blue">Theo một lần nhập Excel</Badge>}
+            {filters.progress && PROGRESS[filters.progress] && <Badge tone={PROGRESS[filters.progress].tone}>Nhóm tiến độ: {PROGRESS[filters.progress].label}</Badge>}
+            {filters.importId && <Badge tone="blue">Theo một lần thêm vị trí</Badge>}
             {filters.signStatus && <StatusBadge map={SIGN_STATUS} value={filters.signStatus} />}
           </div>
         )}
@@ -133,7 +140,7 @@ export function PositionsTab() {
         <ErrorBox error={listQ.error} />
       </div>
       {listQ.data && listQ.data.total === 0 && (
-        <EmptyState title="Không có vị trí phù hợp" description={activeFilters ? 'Thử bỏ bớt điều kiện lọc.' : 'Nhập danh sách vị trí từ Excel ở tab "Nhập Excel".'} />
+        <EmptyState title="Không có vị trí phù hợp" description={activeFilters ? 'Thử bỏ bớt điều kiện lọc.' : 'Thêm vị trí ở tab "Thêm hàng loạt" (gõ hoặc dán trực tiếp trên web).'} />
       )}
       {listQ.data && listQ.data.total > 0 && (
         <>

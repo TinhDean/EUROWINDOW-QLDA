@@ -57,8 +57,6 @@ export interface TransitionInput {
   rejectedAt?: Date | null;
   rejectionNote?: string | null;
   reason?: string | null;
-  /** Số file đính kèm gửi cùng thao tác */
-  fileCount: number;
 }
 
 const blank = (v?: string | null) => !v || v.trim() === '';
@@ -88,7 +86,6 @@ export function missingForAction(action: DocumentAction, input: TransitionInput,
       else if (input.approvalGroup === 'REJECTED') m.push({ code: 'approvalCodeGroup', message: 'Mã không duyệt (nhóm C) phải ghi nhận là Bị trả về' });
       if (blank(input.approverName)) m.push({ code: 'approverName', message: 'Nhập người ký duyệt' });
       if (!input.approvedAt) m.push({ code: 'approvedAt', message: 'Nhập ngày duyệt' });
-      if (input.fileCount < 1) m.push({ code: 'approvedFile', message: 'Đính kèm file hồ sơ đã duyệt hoặc văn bản phản hồi của bên duyệt' });
       if (input.approvalGroup === 'APPROVED_WITH_COMMENTS' && blank(input.approvalComments)) {
         m.push({ code: 'approvalComments', message: 'Mã duyệt kèm ý kiến (B): nhập ý kiến của bên duyệt' });
       }
@@ -98,7 +95,7 @@ export function missingForAction(action: DocumentAction, input: TransitionInput,
       if (input.approvalGroup && input.approvalGroup !== 'REJECTED') m.push({ code: 'approvalCodeGroup', message: 'Mã đã chọn không thuộc nhóm Không duyệt (C)' });
       if (!input.rejectedAt) m.push({ code: 'rejectedAt', message: 'Nhập ngày trả' });
       if (blank(input.rejectedByName)) m.push({ code: 'rejectedByName', message: 'Nhập người trả' });
-      if (input.fileCount < 1 && blank(input.rejectionNote)) m.push({ code: 'rejectionNote', message: 'Đính kèm file ý kiến hoặc nhập nội dung yêu cầu' });
+      if (blank(input.rejectionNote)) m.push({ code: 'rejectionNote', message: 'Nhập nội dung yêu cầu / ý kiến của bên duyệt' });
       break;
     case 'VOID':
     case 'CORRECT':

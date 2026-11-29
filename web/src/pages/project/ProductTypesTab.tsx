@@ -50,7 +50,7 @@ export function ProductTypesTab() {
     >
       {listQ.isLoading && <Spinner />}
       <ErrorBox error={listQ.error} />
-      {listQ.data && items.length === 0 && <EmptyState title="Chưa có mã sản phẩm" description="Mã sản phẩm (D1, W3, LC2...) được tạo thủ công hoặc tự động khi nhập Excel." />}
+      {listQ.data && items.length === 0 && <EmptyState title="Chưa có mã sản phẩm" description="Mã sản phẩm (D1, W3, LC2...) được tạo thủ công hoặc tự động khi thêm vị trí hàng loạt." />}
       {items.length > 0 && (
         <div className="overflow-x-auto">
           <table className="table-base">

@@ -35,7 +35,6 @@ export function InfoTab() {
         <Row label="Vai trò ký bắt buộc (biên bản vật liệu)" value={(p.requiredSignRoles?.material_inspection ?? ['PREPARED', 'SUPPLIER_REP', 'SUPERVISOR']).map((r) => SIGN_ROLE_LABELS[r] ?? r).join(', ')} />
         <Row label="Lô vật tư cần tư vấn xác nhận" value={p.lotRequiresSupervisor ? 'Có' : 'Không'} />
         <Row label="Vai trò ký (lắp đặt nội bộ / TVGS)" value={`${(p.requiredSignRoles?.installation_internal ?? ['PREPARED', 'CHECKED']).map((r) => SIGN_ROLE_LABELS[r] ?? r).join(', ')} / ${(p.requiredSignRoles?.installation_supervisor ?? ['PREPARED', 'SUPERVISOR']).map((r) => SIGN_ROLE_LABELS[r] ?? r).join(', ')}`} />
-        <Row label="Hạng mục bắt buộc thử nghiệm hiện trường" value={p.fieldTestWorkItems?.length ? p.fieldTestWorkItems.join(', ') : 'Không'} />
         <Row label="Ngưỡng cảnh báo chờ ký" value={p.signWaitDays ? `${p.signWaitDays} ngày` : 'Chưa cấu hình'} />
         <Row label="Ngưỡng cảnh báo chờ duyệt" value={p.approvalWaitDays ? `${p.approvalWaitDays} ngày` : 'Chưa cấu hình'} />
         <Row
@@ -86,8 +85,6 @@ export function ProjectForm({ project, projectId, onDone }: { project?: Project;
   const [lotRequiresSupervisor, setLotRequiresSupervisor] = useState(project?.lotRequiresSupervisor ?? false);
   const [internalRoles, setInternalRoles] = useState<string[]>(project?.requiredSignRoles?.installation_internal ?? ['PREPARED', 'CHECKED']);
   const [supervisorRoles, setSupervisorRoles] = useState<string[]>(project?.requiredSignRoles?.installation_supervisor ?? ['PREPARED', 'SUPERVISOR']);
-  const [fieldTestWorkItems, setFieldTestWorkItems] = useState<string[]>(project?.fieldTestWorkItems ?? []);
-  const wiQ = useQuery({ queryKey: ['categories', 'WORK_ITEM'], queryFn: () => api.get<{ items: Category[] }>('/categories', { type: 'WORK_ITEM' }) });
   const [due, setDue] = useState<Record<string, string>>({});
   useEffect(() => {
     if (project?.defectDueDays) setDue(Object.fromEntries(Object.entries(project.defectDueDays).map(([k, v]) => [k, String(v)])));
@@ -101,7 +98,6 @@ export function ProjectForm({ project, projectId, onDone }: { project?: Project;
         signWaitDays: f.signWaitDays ? Number(f.signWaitDays) : null,
         approvalWaitDays: f.approvalWaitDays ? Number(f.approvalWaitDays) : null,
         requiredSignRoles: { ...(project?.requiredSignRoles ?? {}), material_inspection: signRoles, installation_internal: internalRoles, installation_supervisor: supervisorRoles },
-        fieldTestWorkItems,
         lotRequiresSupervisor,
         defectDueDays: Object.fromEntries(Object.entries(due).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])),
       };
@@ -214,17 +210,6 @@ export function ProjectForm({ project, projectId, onDone }: { project?: Project;
             </div>
           </div>
         ))}
-        <div>
-          <div className="label">Hạng mục bắt buộc có biên bản thử nghiệm hiện trường trước khi trình tư vấn</div>
-          <div className="flex flex-wrap gap-2">
-            {wiQ.data?.items.map((w) => (
-              <label key={w.id} className="flex items-center gap-1.5 rounded border border-slate-200 px-2 py-1 text-sm">
-                <input type="checkbox" checked={fieldTestWorkItems.includes(w.code)} onChange={() => setFieldTestWorkItems((s) => (s.includes(w.code) ? s.filter((x) => x !== w.code) : [...s, w.code]))} />
-                {w.name}
-              </label>
-            ))}
-          </div>
-        </div>
         <Field label="Tiêu chuẩn, chỉ dẫn kỹ thuật áp dụng" hint="Liên kết tới hồ sơ đã duyệt sẽ có ở giai đoạn 2">
           <textarea className="input min-h-[80px]" value={f.standards} onChange={set('standards')} />
         </Field>

@@ -124,8 +124,6 @@ export function missingForRoundConclusion(
     if (unfilled.length) m.push({ code: 'checklistIncomplete', message: `Checklist chưa đủ: ${unfilled.map((i) => i.name).join(', ')}`, link });
     const failedMust = items.filter((i) => i.mustPass && i.passed === false);
     if (failedMust.length) m.push({ code: 'mustPassFailed', message: `Tiêu chí bắt buộc đạt đang Không đạt: ${failedMust.map((i) => i.name).join(', ')}`, link });
-    const noPhoto = items.filter((i) => i.photoRequired && i.photoCount === 0);
-    if (noPhoto.length) m.push({ code: 'photoMissing', message: `Thiếu ảnh bắt buộc: ${noPhoto.map((i) => i.name).join(', ')}`, link });
     if (ctx.drawingValid === false) m.push({ code: 'drawingOutdated', message: 'Bản vẽ tham chiếu không còn hiệu lực (đã thay thế hoặc huỷ) — cập nhật revision hiện hành', link: ctx.drawingLink ?? link });
   } else {
     // "Không đạt" cần ghi nhận được ít nhất một nội dung không đạt (giai đoạn 5 chuyển thành lỗi)
@@ -161,14 +159,11 @@ export function eligibilityForStage(
 /** Trình tư vấn (mục 6.8: Đạt nghiệm thu nội bộ → Đã trình tư vấn giám sát). */
 export function missingForSubmit(
   p: { code: string; qualityStatus: QualityStatus; signStatus: PositionSignStatus; workItemCode: string },
-  ctx: { fieldTestWorkItems: string[]; fieldTestCount: number; submittedAt: Date | null; link?: string },
+  ctx: { submittedAt: Date | null; link?: string },
 ): MissingCondition[] {
   const m: MissingCondition[] = [];
   if (p.qualityStatus !== 'INTERNAL_PASSED') m.push({ code: `quality:${p.code}`, message: `${p.code}: chưa Đạt nghiệm thu nội bộ`, link: ctx.link });
   if (!['SIGNED_INTERNAL', 'SIGNED_ALL'].includes(p.signStatus)) m.push({ code: `sign:${p.code}`, message: `${p.code}: biên bản nội bộ chưa ký`, link: ctx.link });
-  if (ctx.fieldTestWorkItems.includes(p.workItemCode) && ctx.fieldTestCount === 0) {
-    m.push({ code: `fieldTest:${p.code}`, message: `${p.code}: dự án yêu cầu biên bản thử nghiệm hiện trường cho hạng mục này — đính kèm tại trang vị trí`, link: ctx.link });
-  }
   if (!ctx.submittedAt) m.push({ code: 'submittedAt', message: 'Nhập ngày trình tư vấn' });
   return m;
 }

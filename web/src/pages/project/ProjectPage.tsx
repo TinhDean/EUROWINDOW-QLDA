@@ -20,7 +20,7 @@ export function ProjectPage() {
     { key: 'positions', label: 'Vị trí sản phẩm' },
     { key: 'structure', label: 'Cấu trúc' },
     { key: 'product-types', label: 'Mã sản phẩm' },
-    { key: 'import', label: 'Nhập Excel' },
+    { key: 'import', label: 'Thêm hàng loạt' },
     { key: 'info', label: 'Thông tin dự án' },
     { key: 'members', label: 'Thành viên & phân quyền' },
   ];

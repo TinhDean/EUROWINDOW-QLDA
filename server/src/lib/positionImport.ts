@@ -1,8 +1,7 @@
-import ExcelJS from 'exceljs';
 import { prisma } from '../db.js';
 import { buildPositionCode, floorNameFromCode, normalizeFloorCode } from './positionCode.js';
 
-/** Cột của file mẫu nhập vị trí (mục 3.3). */
+/** Cột của bảng nhập vị trí trên web (mục 3.3). */
 export const IMPORT_COLUMNS = [
   { key: 'block', header: 'Block', required: true, width: 10 },
   { key: 'floor', header: 'Tầng', required: true, width: 10 },
@@ -31,54 +30,25 @@ export const normalizeText = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-function cellText(v: ExcelJS.CellValue): string {
-  if (v === null || v === undefined) return '';
-  if (typeof v === 'object') {
-    if (v instanceof Date) return v.toISOString().slice(0, 10);
-    if ('richText' in v) return v.richText.map((r) => r.text).join('').trim();
-    if ('result' in v) return cellText(v.result as ExcelJS.CellValue);
-    if ('text' in v) return String(v.text).trim();
-    return '';
+/** Một dòng người dùng gõ trên bảng nhập (mọi ô là chữ; số lượng / STT có thể là số). */
+export type RawRow = Partial<Record<ColKey, string | number | null>>;
+
+/**
+ * Tầng / khu vực cho phép ghi nhiều giá trị để khỏi gõ lặp:
+ *   tầng "1-5" → T01..T05, "1,3,7" → T01, T03, T07; khu vực "B1,B2,A1".
+ */
+export function expandList(raw: string, kind: 'floor' | 'area'): string[] {
+  const parts = raw.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+  const out: string[] = [];
+  for (const p of parts) {
+    const m = kind === 'floor' ? /^(?:t|tầng|tang)?\s*(\d+)\s*[-–]\s*(?:t|tầng|tang)?\s*(\d+)$/i.exec(p) : null;
+    if (m) {
+      const [from, to] = [Number(m[1]), Number(m[2])].sort((x, y) => x - y);
+      if (to - from > 200) throw new Error(`Khoảng tầng "${p}" quá lớn (tối đa 200 tầng)`);
+      for (let n = from; n <= to; n++) out.push(String(n));
+    } else out.push(p);
   }
-  return String(v).trim();
-}
-
-export async function buildTemplate(workItems: { name: string }[]): Promise<Buffer> {
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('Vi tri san pham');
-  ws.columns = IMPORT_COLUMNS.map((c) => ({ header: c.header, key: c.key, width: c.width }));
-  const header = ws.getRow(1);
-  header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-  header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E79' } };
-  IMPORT_COLUMNS.forEach((c, i) => {
-    if (c.required) header.getCell(i + 1).value = `${c.header} *`;
-  });
-  ws.addRow({ block: '1', floor: '5', area: 'B1', axis: 'A-B', workItem: workItems[0]?.name ?? 'Cửa nhôm kính', product: 'D1', quantity: 2, seq: '', designSize: '', drawingRef: '', note: 'Dòng ví dụ - xoá trước khi nhập' });
-  ws.views = [{ state: 'frozen', ySplit: 1 }];
-
-  const guide = wb.addWorksheet('Huong dan');
-  guide.columns = [{ width: 28 }, { width: 90 }];
-  const lines: [string, string][] = [
-    ['Cột', 'Hướng dẫn'],
-    ['Block *', 'Số Block, ví dụ 1. Block chưa có sẽ được tạo mới.'],
-    ['Tầng *', 'Mã tầng, ví dụ T05 hoặc 5 (tự chuẩn hoá thành T05).'],
-    ['Khu vực *', 'Mã phòng / khu vực trong tầng, ví dụ B1, A2, C1.'],
-    ['Trục', 'Trục công trình, ví dụ A-B.'],
-    ['Hạng mục *', 'Tên hoặc mã hạng mục theo danh mục (xem danh sách bên dưới).'],
-    ['Mã sản phẩm *', 'Mã theo bản vẽ, ví dụ D1, W3, LC2. Mã chưa có sẽ được tạo mới với hạng mục của dòng.'],
-    ['Số lượng', `Số vị trí giống nhau cần tạo (mặc định 1, tối đa ${MAX_QUANTITY_PER_ROW}). Hệ thống đánh số thứ tự tiếp theo.`],
-    ['STT', 'Số thứ tự cụ thể (nếu có). Khi Số lượng > 1, đây là số bắt đầu.'],
-    ['Kích thước thiết kế', 'Chỉ nhập khi có trong bản vẽ được duyệt, ví dụ 1200x2400.'],
-    ['Bản vẽ tham chiếu', 'Số bản vẽ và revision, ví dụ SD-A-05 Rev.02.'],
-    ['Mã vị trí (tuỳ chọn)', 'Để trống để sinh theo quy tắc của dự án. Chỉ dùng khi Số lượng = 1.'],
-    ['', ''],
-    ['Hạng mục hợp lệ', workItems.map((w) => w.name).join('; ')],
-  ];
-  lines.forEach((l, i) => {
-    const r = guide.addRow(l);
-    if (i === 0) r.font = { bold: true };
-  });
-  return Buffer.from(await wb.xlsx.writeBuffer());
+  return out.length ? out : [''];
 }
 
 export interface PreviewItem {
@@ -114,27 +84,11 @@ export interface ParseResult {
   };
 }
 
-export async function parseImport(projectId: string, rule: string, buffer: Buffer): Promise<ParseResult> {
-  const wb = new ExcelJS.Workbook();
-  try {
-    await wb.xlsx.load(buffer as unknown as ArrayBuffer);
-  } catch {
-    throw new Error('File không đọc được. Vui lòng dùng file .xlsx theo mẫu.');
-  }
-  const ws = wb.worksheets[0];
-  if (!ws) throw new Error('File không có dữ liệu');
-
-  // Xác định cột theo tiêu đề (cho phép đổi thứ tự cột, có/không dấu *)
-  const headerRow = ws.getRow(1);
-  const colIndex = new Map<ColKey, number>();
-  headerRow.eachCell((cell, col) => {
-    const h = normalizeText(cellText(cell.value).replace(/\*/g, ''));
-    const found = IMPORT_COLUMNS.find((c) => normalizeText(c.header) === h || (c.key === 'code' && h.startsWith('ma vi tri')));
-    if (found) colIndex.set(found.key, col);
-  });
-  const missingCols = IMPORT_COLUMNS.filter((c) => c.required && !colIndex.has(c.key)).map((c) => c.header);
-  if (missingCols.length) throw new Error(`File thiếu cột bắt buộc: ${missingCols.join(', ')}`);
-
+/**
+ * Kiểm tra các dòng nhập trên web và trả bản xem trước (hợp lệ / lỗi / trùng mã).
+ * Không ghi gì vào CSDL — bước xác nhận gọi lại hàm này để kiểm tra lần nữa với dữ liệu mới nhất.
+ */
+export async function validateRows(projectId: string, rule: string, rows: RawRow[]): Promise<ParseResult> {
   const [workItems, productTypes, blocks, floors, areas, existing] = await Promise.all([
     prisma.category.findMany({ where: { type: 'WORK_ITEM' } }),
     prisma.productType.findMany({ where: { projectId, voidedAt: null }, include: { workItem: true } }),
@@ -161,7 +115,7 @@ export async function parseImport(projectId: string, rule: string, buffer: Buffe
     const k = `${e.block.code}|${e.floor.code}|${e.area.code}|${e.productType.code}`;
     maxSeq.set(k, Math.max(maxSeq.get(k) ?? 0, e.seq ?? 0));
   }
-  const newPt = new Map<string, string>(); // product code → workItemId (mới trong file)
+  const newPt = new Map<string, string>(); // mã sản phẩm → workItemId (mới trong lần nhập)
   const newBlocks = new Set<string>();
   const newFloors = new Set<string>();
   const newAreas = new Set<string>();
@@ -170,18 +124,17 @@ export async function parseImport(projectId: string, rule: string, buffer: Buffe
   const items: PreviewItem[] = [];
   let totalRows = 0;
   const errorRowSet = new Set<number>();
-  const get = (row: ExcelJS.Row, key: ColKey) => {
-    const idx = colIndex.get(key);
-    return idx ? cellText(row.getCell(idx).value) : '';
-  };
-
-  for (let r = 2; r <= ws.rowCount; r++) {
-    const row = ws.getRow(r);
-    const raw = Object.fromEntries(IMPORT_COLUMNS.map((c) => [c.key, get(row, c.key)])) as Record<ColKey, string>;
-    if (Object.values(raw).every((v) => v === '')) continue;
+  // Trải các dòng có nhiều tầng / nhiều khu vực thành từng dòng; giữ số dòng gốc trên bảng để báo lỗi đúng chỗ
+  const expanded: { r: number; raw: Record<ColKey, string> }[] = [];
+  rows.forEach((row, i) => {
+    const raw = Object.fromEntries(IMPORT_COLUMNS.map((c) => [c.key, String(row[c.key] ?? '').trim()])) as Record<ColKey, string>;
+    if (Object.values(raw).every((v) => v === '')) return;
     totalRows++;
-    if (totalRows > MAX_ROWS) throw new Error(`File vượt quá ${MAX_ROWS} dòng, vui lòng chia nhỏ`);
+    for (const floor of expandList(raw.floor, 'floor')) for (const area of expandList(raw.area, 'area')) expanded.push({ r: i + 1, raw: { ...raw, floor, area } });
+  });
+  if (expanded.length > MAX_ROWS) throw new Error(`Quá ${MAX_ROWS} dòng sau khi trải tầng / khu vực, vui lòng chia nhỏ`);
 
+  for (const { r, raw } of expanded) {
     const messages: string[] = [];
     const block = raw.block.toUpperCase().replace(/\s+/g, '');
     const floor = raw.floor ? normalizeFloorCode(raw.floor) : '';
@@ -255,7 +208,7 @@ export async function parseImport(projectId: string, rule: string, buffer: Buffe
       if (usedCodes.has(code)) {
         items.push({ ...base, status: 'DUPLICATE', code, seq, messages: [`Mã vị trí ${code} đã có trong dự án`] });
       } else if (seenInFile.has(code)) {
-        items.push({ ...base, status: 'DUPLICATE', code, seq, messages: [`Mã vị trí ${code} bị trùng trong file`] });
+        items.push({ ...base, status: 'DUPLICATE', code, seq, messages: [`Mã vị trí ${code} bị trùng trong bảng nhập`] });
       } else {
         seenInFile.add(code);
         items.push({ ...base, status: 'VALID', code, seq, messages: [] });

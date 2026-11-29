@@ -6,7 +6,6 @@ import { api, ApiError } from '../../lib/api';
 import { useProject } from '../../lib/project';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmDialog, ErrorBox, Field, Modal, PageHeader, Spinner, StatusBadge } from '../../components/ui';
-import { AttachmentsPanel } from '../../components/Attachments';
 import { CONSTRUCTION_STATUS, DEFECT_STATUS, QUALITY_STATUS, ROLE_LABELS, ROUND_RESULT, SEVERITY_TONE, SIGN_STATUS, SITE_STATUS, STAGE, fmtDateTime, progressLabel, type StatusDef } from '../../lib/labels';
 import { DefectFormModal } from '../../components/DefectForm';
 import type { DefectItem, HistoryItem, Position } from '../../lib/types';
@@ -146,10 +145,6 @@ export function PositionDetailPage() {
             </p>
           </Card>
 
-          <Card title="Ảnh và file hiện trường">
-            <AttachmentsPanel entityType="position" entityId={p.id} kinds={['BEFORE', 'DURING', 'AFTER', 'FIELD_TEST', 'OTHER']} />
-          </Card>
-
           <PositionDefects positionId={p.id} positionCode={p.code} />
           <RoundsTimeline positionId={p.id} />
         </div>
@@ -164,7 +159,7 @@ export function PositionDetailPage() {
               <Info label="Kích thước thiết kế" value={p.designSize} />
               <Info label="Bản vẽ tham chiếu" value={p.drawingRef} />
               <Info label="Ghi chú" value={p.note} />
-              <Info label="Nguồn" value={p.import ? `Nhập Excel: ${p.import.fileName}` : 'Tạo thủ công'} />
+              <Info label="Nguồn" value={p.import ? `Thêm hàng loạt: ${p.import.fileName}` : 'Tạo từng vị trí'} />
               <Info label="Cập nhật lần cuối" value={fmtDateTime(p.updatedAt)} />
             </dl>
           </Card>

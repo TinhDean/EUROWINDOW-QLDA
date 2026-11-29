@@ -7,7 +7,6 @@ import { api, ApiError } from '../../lib/api';
 import { useProject } from '../../lib/project';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmDialog, ErrorBox, Field, MissingList, Modal, PageHeader, Spinner, StatusBadge } from '../../components/ui';
-import { AttachmentsPanel } from '../../components/Attachments';
 import {
   APPROVAL_GROUP,
   DISPOSITION_STATUS,
@@ -268,10 +267,6 @@ export function MaterialInspectionDetailPage() {
                 ))}
               </ul>
             )}
-          </Card>
-
-          <Card title="Ảnh vật tư thực tế và file">
-            <AttachmentsPanel entityType="material_inspection" entityId={m.id} kinds={['PHOTO', 'MINUTES', 'OTHER']} canUpload={!voided} />
           </Card>
         </div>
 
@@ -537,10 +532,6 @@ function LineRow({
               )}
             </div>
           )}
-          <div>
-            <div className="mb-1 text-xs font-semibold text-slate-500">CO / CQ của lô</div>
-            <AttachmentsPanel entityType="material_line" entityId={l.id} kinds={['CO', 'CQ', 'OTHER']} canUpload={!voided && can('INSPECTION_CREATE')} />
-          </div>
         </div>
       )}
     </li>
@@ -786,13 +777,11 @@ function DispositionModal({ line, onClose, onDone, onBlocked }: { line: Material
 function ConfirmDispositionModal({ disp, line, onClose, onDone, onBlocked }: { disp: Disposition; line: MaterialLine; onClose: () => void; onDone: () => void; onBlocked: (e: ApiError) => void }) {
   const { projectId } = useProject();
   const toast = useToast();
-  const [files, setFiles] = useState<File[]>([]);
   const [note, setNote] = useState('');
   const mu = useMutation({
     mutationFn: () => {
       const fd = new FormData();
       fd.append('payload', JSON.stringify({ note }));
-      files.forEach((f) => fd.append('files', f));
       return api.upload(`/projects/${projectId}/dispositions/${disp.id}/confirm`, fd);
     },
     onSuccess: () => {
@@ -806,9 +795,6 @@ function ConfirmDispositionModal({ disp, line, onClose, onDone, onBlocked }: { d
     <Modal open onClose={onClose} title={`Xác nhận ${DISPOSITION_TYPE[disp.type].label} — ${line.materialName}`} footer={<><Button variant="secondary" onClick={onClose}>Huỷ bỏ</Button><Button loading={mu.isPending} onClick={() => mu.mutate()}>Xác nhận</Button></>}>
       <div className="space-y-3 text-sm">
         <p>Số lượng: <b>{fmtQty(disp.quantity)} {line.unit?.name}</b></p>
-        <Field label={disp.type === 'CONDITIONAL' ? 'Văn bản chấp thuận của tư vấn giám sát' : 'Chứng từ kèm theo (nếu có)'} required={disp.type === 'CONDITIONAL'}>
-          <input type="file" multiple accept=".pdf,image/*,.doc,.docx" className="input py-1.5" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
-        </Field>
         <Field label="Ghi chú"><input className="input" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       </div>
     </Modal>
@@ -862,12 +848,10 @@ function SignModal({ m, roles, onClose, onDone }: { m: MaterialInspection; roles
   const { projectId } = useProject();
   const toast = useToast();
   const [f, setF] = useState({ signerName: '', organization: '', signRole: roles[0] ?? 'PREPARED', signedAt: today(), method: 'WET_SCAN' });
-  const [file, setFile] = useState<File | null>(null);
   const mu = useMutation({
     mutationFn: () => {
       const fd = new FormData();
       fd.append('payload', JSON.stringify(f));
-      if (file) fd.append('file', file);
       return api.upload<{ signStatus: string }>(`/projects/${projectId}/material-inspections/${m.id}/signatures`, fd);
     },
     onSuccess: (r) => {
@@ -894,7 +878,6 @@ function SignModal({ m, roles, onClose, onDone }: { m: MaterialInspection; roles
             {Object.entries(SIGN_METHOD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </Field>
-        <Field label="Bản scan biên bản đã ký"><input type="file" accept=".pdf,image/*" className="input py-1.5" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field>
       </div>
     </Modal>
   );
@@ -904,12 +887,10 @@ function SupervisorModal({ m, onClose, onDone, onBlocked }: { m: MaterialInspect
   const { projectId } = useProject();
   const toast = useToast();
   const [f, setF] = useState({ result: 'ACCEPTED', resultAt: today(), resultBy: m.supervisorRep ?? '', note: '' });
-  const [files, setFiles] = useState<File[]>([]);
   const mu = useMutation({
     mutationFn: () => {
       const fd = new FormData();
       fd.append('payload', JSON.stringify(f));
-      files.forEach((x) => fd.append('files', x));
       return api.upload(`/projects/${projectId}/material-inspections/${m.id}/supervisor-result`, fd);
     },
     onSuccess: () => {
@@ -935,7 +916,6 @@ function SupervisorModal({ m, onClose, onDone, onBlocked }: { m: MaterialInspect
         </Field>
         <Field label="Ngày"><input type="date" className="input" value={f.resultAt} onChange={(e) => setF({ ...f, resultAt: e.target.value })} /></Field>
         <Field label="Người xác nhận của tư vấn" required><input className="input" value={f.resultBy} onChange={(e) => setF({ ...f, resultBy: e.target.value })} /></Field>
-        <Field label="Văn bản / biên bản có xác nhận của tư vấn" required><input type="file" multiple accept=".pdf,image/*" className="input py-1.5" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} /></Field>
         <Field label="Nội dung" hint="Bắt buộc khi không chấp nhận" className="sm:col-span-2"><textarea className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
       </div>
     </Modal>

@@ -21,7 +21,8 @@ async function makeDoc(code: string, typeCode: string, until: 'UNSIGNED' | 'SUBM
   const vid = d.body.document.versions[0].id as string;
   const tr = (payload: object, file = false) => {
     const x = qaqc.upload(`${base()}/document-versions/${vid}/transition`).field('payload', JSON.stringify(payload));
-    return file ? x.attach('files', pdf, { filename: 'a.pdf', contentType: 'application/pdf' }) : x;
+    void file; // hệ thống không nhận file
+    return x;
   };
   if (until !== 'UNSIGNED') {
     await tr({ action: 'SIGN', signerName: 'A', signerRole: 'PREPARED', signedAt: today });
@@ -195,20 +196,20 @@ describe('Phiếu nghiệm thu vật liệu qua API', () => {
     expect(d.body.history.length).toBeGreaterThanOrEqual(8);
   });
 
-  it('chấp nhận có điều kiện: chỉ Giám đốc dự án, bắt buộc văn bản chấp thuận của tư vấn', async () => {
+  it('chấp nhận có điều kiện: chỉ Giám đốc dự án (văn bản chấp thuận lưu bên ngoài)', async () => {
     const insp = await makeInspection([{ materialName: 'Keo silicone', deliveredQty: 50 }]);
     await result(qaqc, insp.lines[0].id, { result: 'FAILED', passedQty: 0, failedQty: 50, resultNote: 'Sai màu' });
     const c = await qaqc.post(`${base()}/material-lines/${insp.lines[0].id}/dispositions`, { type: 'CONDITIONAL', quantity: 50, conditions: 'Chỉ dùng tại vị trí khuất', usageScope: 'Tầng kỹ thuật' });
     expect(c.status).toBe(201);
     expect((await cht.post(`${base()}/dispositions/${c.body.id}/confirm`)).status).toBe(403);
     expect((await qaqc.post(`${base()}/dispositions/${c.body.id}/confirm`)).status).toBe(403);
-    expect((await gdda.post(`${base()}/dispositions/${c.body.id}/confirm`)).status).toBe(422); // thiếu văn bản
-    const ok = await gdda.upload(`${base()}/dispositions/${c.body.id}/confirm`).attach('files', pdf, { filename: 'chap-thuan-tvgs.pdf', contentType: 'application/pdf' });
+    // Gửi kèm file bị từ chối — hệ thống không lưu file
+    expect((await gdda.upload(`${base()}/dispositions/${c.body.id}/confirm`).attach('files', pdf, { filename: 'chap-thuan-tvgs.pdf', contentType: 'application/pdf' })).status).toBe(400);
+    const ok = await gdda.post(`${base()}/dispositions/${c.body.id}/confirm`);
     expect(ok.status).toBe(200);
     expect(ok.body).toMatchObject({ status: 'CONFIRMED', confirmedRole: 'PROJECT_DIRECTOR' });
-    expect(ok.body.attachmentId).toBeTruthy();
     // Xác nhận lại lần nữa (bấm trùng) bị từ chối
-    expect((await gdda.upload(`${base()}/dispositions/${c.body.id}/confirm`).attach('files', pdf, { filename: 'b.pdf', contentType: 'application/pdf' })).status).toBe(409);
+    expect((await gdda.post(`${base()}/dispositions/${c.body.id}/confirm`)).status).toBe(409);
   });
 
   it('không lập biên bản khi chưa kết luận, chưa đối chiếu hồ sơ, hoặc hồ sơ đối chiếu đã bị thay thế', async () => {
@@ -230,7 +231,7 @@ describe('Phiếu nghiệm thu vật liệu qua API', () => {
     expect((await qaqc.post(`${base()}/material-inspections/${insp.id}/minutes`)).status).toBe(200);
   });
 
-  it('trình tư vấn và ghi nhận kết quả (bắt buộc văn bản); dự án yêu cầu tư vấn thì lô chờ tư vấn', async () => {
+  it('trình tư vấn và ghi nhận kết quả; dự án yêu cầu tư vấn thì lô chờ tư vấn', async () => {
     await admin.put(`${base()}`, { lotRequiresSupervisor: true, requiredSignRoles: { material_inspection: ['PREPARED'] } });
     const insp = await makeInspection([{ materialName: 'Phụ kiện bản lề', deliveredQty: 40, lotNo: 'HW-01' }]);
     await result(qaqc, insp.lines[0].id, { result: 'PASSED', passedQty: 40, failedQty: 0 });
@@ -243,12 +244,7 @@ describe('Phiếu nghiệm thu vật liệu qua API', () => {
     let d = await detail(insp.id);
     expect(d.body.inspection.lines[0].usability.status).toBe('NOT_YET');
     expect((await qaqc.post(`${base()}/material-inspections/${insp.id}/submit`)).status).toBe(200);
-    const noFile = await qaqc.upload(`${base()}/material-inspections/${insp.id}/supervisor-result`).field('payload', JSON.stringify({ result: 'ACCEPTED', resultBy: 'KS TVGS' }));
-    expect(noFile.status).toBe(422);
-    const ok = await qaqc
-      .upload(`${base()}/material-inspections/${insp.id}/supervisor-result`)
-      .field('payload', JSON.stringify({ result: 'ACCEPTED', resultBy: 'KS TVGS' }))
-      .attach('files', pdf, { filename: 'bb-tvgs.pdf', contentType: 'application/pdf' });
+    const ok = await qaqc.upload(`${base()}/material-inspections/${insp.id}/supervisor-result`).field('payload', JSON.stringify({ result: 'ACCEPTED', resultBy: 'KS TVGS' }));
     expect(ok.status).toBe(200);
     d = await detail(insp.id);
     expect(d.body.inspection.approvalStatus).toBe('ACCEPTED');

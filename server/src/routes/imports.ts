@@ -1,27 +1,31 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { memoryUpload } from '../lib/upload.js';
 import { prisma } from '../db.js';
 import { requirePerm } from '../middleware/auth.js';
 import { logActivity } from '../lib/audit.js';
 import { param } from '../lib/http.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
-import { storage } from '../lib/storage.js';
-import { buildTemplate, floorNameFromCode, parseImport } from '../lib/positionImport.js';
+import { IMPORT_COLUMNS, MAX_ROWS, floorNameFromCode, validateRows, type RawRow } from '../lib/positionImport.js';
 import { positionsWithData } from './positions.js';
 
+/**
+ * Nhập danh sách vị trí TRỰC TIẾP TRÊN WEB (không tải file Excel lên):
+ *   gõ / dán các dòng vào bảng → Kiểm tra (xem trước) → Xác nhận → có thể Hoàn tác.
+ */
 export const importsRouter = Router({ mergeParams: true });
 
-const upload = memoryUpload(20 * 1024 * 1024);
-const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const cell = z.union([z.string().max(200), z.number(), z.null()]).optional();
+const rowSchema = z.object(Object.fromEntries(IMPORT_COLUMNS.map((c) => [c.key, cell])) as Record<(typeof IMPORT_COLUMNS)[number]['key'], typeof cell>);
+const rowsSchema = z.array(rowSchema).min(1, 'Nhập ít nhất một dòng').max(MAX_ROWS);
 
-importsRouter.get('/imports/template', async (_req, res) => {
-  const workItems = await prisma.category.findMany({ where: { type: 'WORK_ITEM', active: true }, orderBy: { sortOrder: 'asc' } });
-  const buf = await buildTemplate(workItems);
-  res.setHeader('Content-Type', XLSX);
-  res.setHeader('Content-Disposition', 'attachment; filename="mau-nhap-vi-tri.xlsx"');
-  res.send(buf);
-});
+async function check(req: Request, rows: RawRow[]) {
+  const project = req.ctx!.project;
+  try {
+    return await validateRows(project.id, project.positionCodeRule, rows);
+  } catch (e) {
+    throw badRequest((e as Error).message);
+  }
+}
 
 importsRouter.get('/imports', async (req, res) => {
   const items = await prisma.positionImport.findMany({ where: { projectId: req.ctx!.project.id }, orderBy: { createdAt: 'desc' }, take: 100 });
@@ -31,36 +35,26 @@ importsRouter.get('/imports', async (req, res) => {
   res.json({ items: items.map((i) => ({ ...i, createdByName: name.get(i.createdById ?? ''), undoneByName: name.get(i.undoneById ?? '') })) });
 });
 
-/** Bước 2: tải file lên, kiểm tra và trả bản xem trước. File được lưu tạm để bước xác nhận đọc lại. */
-importsRouter.post('/imports/preview', requirePerm('PROJECT_STRUCTURE'), upload.single('file'), async (req, res) => {
-  const file = req.file;
-  if (!file) throw badRequest('Chọn file Excel (.xlsx)');
-  if (!file.originalname.toLowerCase().endsWith('.xlsx')) throw badRequest('Chỉ hỗ trợ file .xlsx');
-  const project = req.ctx!.project;
-  let result;
-  try {
-    result = await parseImport(project.id, project.positionCodeRule, file.buffer);
-  } catch (e) {
-    throw badRequest((e as Error).message);
-  }
-  const key = await storage.put(file.buffer, file.originalname);
-  const fileName = file.originalname;
-  const attachment = await prisma.attachment.create({
-    data: { projectId: project.id, entityType: 'position_import', kind: 'IMPORT', fileName, mimeType: XLSX, size: file.size, storageKey: key, createdById: req.user!.id },
-  });
-  res.json({ attachmentId: attachment.id, fileName, totalRows: result.totalRows, summary: result.summary, items: result.items });
+/** Bước 1: kiểm tra các dòng và trả bản xem trước — chưa ghi gì vào CSDL. */
+importsRouter.post('/imports/preview', requirePerm('PROJECT_STRUCTURE'), async (req, res) => {
+  const { rows } = z.object({ rows: rowsSchema }).parse(req.body);
+  res.json(await check(req, rows));
 });
 
-/** Bước 3: xác nhận — đọc lại file, tạo cấu trúc còn thiếu và các vị trí hợp lệ trong một giao dịch. */
+/**
+ * Bước 2: xác nhận — kiểm tra lại với dữ liệu mới nhất rồi tạo cấu trúc còn thiếu và các vị trí trong một giao dịch.
+ * Gửi kèm danh sách mã đã thấy lúc xem trước: nếu khác (ai đó vừa thêm vị trí, hoặc bấm xác nhận hai lần) → 409, xem trước lại.
+ */
 importsRouter.post('/imports/commit', requirePerm('PROJECT_STRUCTURE'), async (req, res) => {
-  const { attachmentId } = z.object({ attachmentId: z.string().uuid() }).parse(req.body);
+  const { rows, codes, label } = z.object({ rows: rowsSchema, codes: z.array(z.string()), label: z.string().trim().max(120).optional() }).parse(req.body);
   const project = req.ctx!.project;
-  const att = await prisma.attachment.findFirst({ where: { id: attachmentId, projectId: project.id, entityType: 'position_import', entityId: null } });
-  if (!att) throw notFound('File xem trước không tồn tại hoặc đã được nhập');
-  const buffer = await storage.read(att.storageKey);
-  const result = await parseImport(project.id, project.positionCodeRule, buffer);
+  const result = await check(req, rows);
   const valid = result.items.filter((i) => i.status === 'VALID');
   if (valid.length === 0) throw badRequest('Không có dòng hợp lệ để nhập');
+  if (valid.map((v) => v.code).join('|') !== codes.join('|')) {
+    throw conflict('Danh sách vị trí đã thay đổi so với lúc kiểm tra (có thể đã được nhập rồi) — bấm "Kiểm tra" lại');
+  }
+  const fileName = label || `Nhập trên web — ${result.totalRows} dòng`;
   const userId = req.user!.id;
 
   const imp = await prisma.$transaction(
@@ -112,8 +106,7 @@ importsRouter.post('/imports/commit', requirePerm('PROJECT_STRUCTURE'), async (r
       const created = await tx.positionImport.create({
         data: {
           projectId: project.id,
-          fileName: att.fileName,
-          attachmentId: att.id,
+          fileName,
           totalRows: result.totalRows,
           createdRows: valid.length,
           errorRows: result.summary.errorRows,
@@ -145,14 +138,13 @@ importsRouter.post('/imports/commit', requirePerm('PROJECT_STRUCTURE'), async (r
           }),
         });
       }
-      await tx.attachment.update({ where: { id: att.id }, data: { entityId: created.id } });
       await logActivity(
         req,
         {
           action: 'IMPORT',
           entityType: 'position_import',
           entityId: created.id,
-          summary: `Nhập ${valid.length} vị trí từ file ${att.fileName}`,
+          summary: `Nhập ${valid.length} vị trí trên web (${fileName})`,
           after: { totalRows: result.totalRows, created: valid.length, errorRows: result.summary.errorRows, duplicates: result.summary.duplicate },
         },
         tx,

@@ -13,6 +13,7 @@ import { documentStats } from './documents.js';
 import { materialStats } from './materials.js';
 import { installationStats } from './installations.js';
 import { defectStats } from './defects.js';
+import { PROGRESS_KEYS, PROGRESS_WHERE, parseReportFilter, positionScope, progressOf } from '../lib/progress.js';
 
 export const projectsRouter = Router();
 
@@ -125,27 +126,40 @@ p.put('/', requirePerm('PROJECT_SETTINGS'), async (req, res) => {
 // Thống kê nhanh cho Dashboard giai đoạn 1 (đếm theo vị trí sản phẩm)
 p.get('/stats', async (req, res) => {
   const projectId = req.ctx!.project.id;
-  const blockId = q(req, 'blockId');
-  const where: Prisma.ProductPositionWhereInput = { projectId, voidedAt: null, ...(blockId ? { blockId } : {}) };
-  const [total, areas, bySite, byConstruction, byQuality, bySign, blocks, floors, byBlockConstruction] = await Promise.all([
+  // Bộ lọc chung của Dashboard: Block, tầng, hạng mục (áp cho vị trí) + khoảng ngày (áp cho phiếu, lỗi, hồ sơ)
+  const f = parseReportFilter(req.query as Record<string, unknown>);
+  const where = positionScope(projectId, f);
+  const [total, areas, bySite, byConstruction, byQuality, bySign, blocks, floors, statuses, blockRows] = await Promise.all([
     prisma.productPosition.count({ where }),
-    prisma.area.count({ where: { projectId, ...(blockId ? { blockId } : {}) } }),
+    prisma.area.count({ where: { projectId, ...(f.blockId ? { blockId: f.blockId } : {}), ...(f.floorId ? { floorId: f.floorId } : {}) } }),
     prisma.productPosition.groupBy({ by: ['siteStatus'], where, _count: true }),
     prisma.productPosition.groupBy({ by: ['constructionStatus'], where, _count: true }),
     prisma.productPosition.groupBy({ by: ['qualityStatus'], where, _count: true }),
     prisma.productPosition.groupBy({ by: ['signStatus'], where, _count: true }),
     prisma.block.count({ where: { projectId } }),
-    prisma.floor.count({ where: { projectId, ...(blockId ? { blockId } : {}) } }),
-    prisma.productPosition.groupBy({ by: ['blockId', 'constructionStatus'], where, _count: true }),
+    prisma.floor.count({ where: { projectId, ...(f.blockId ? { blockId: f.blockId } : {}) } }),
+    prisma.productPosition.findMany({ where, select: { blockId: true, siteStatus: true, constructionStatus: true, qualityStatus: true, signStatus: true } }),
+    prisma.block.findMany({ where: { projectId }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, name: true } }),
   ]);
-  const completed = await prisma.productPosition.count({
-    where: { ...where, constructionStatus: 'INSTALLED', qualityStatus: 'SUPERVISOR_PASSED', signStatus: 'SIGNED_ALL' },
-  });
-  const toMap = <K extends string>(rows: { _count: number }[], key: K) =>
-    Object.fromEntries(rows.map((r) => [(r as unknown as Record<K, string>)[key], r._count]));
-  const blockRows = await prisma.block.findMany({ where: { projectId }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, name: true } });
-  const [documents, materials, installation, defects] = await Promise.all([documentStats(projectId, req.ctx!.project), materialStats(projectId), installationStats(projectId), defectStats(projectId)]);
+  // Đếm theo nhóm tiến độ bằng CHÍNH điều kiện lọc mà danh sách dùng (PROGRESS_WHERE) → luôn khớp khi bấm vào
+  const progressCounts = await Promise.all(PROGRESS_KEYS.map((k) => prisma.productPosition.count({ where: { AND: [where, PROGRESS_WHERE[k]] } })));
+  const progress = Object.fromEntries(PROGRESS_KEYS.map((k, i) => [k, progressCounts[i]]));
+  const toMap = <K extends string>(rows: { _count: number }[], key: K) => Object.fromEntries(rows.map((r) => [(r as unknown as Record<K, string>)[key], r._count]));
+  const byBlockProgress = new Map<string, Record<string, number>>();
+  for (const p of statuses) {
+    const m = byBlockProgress.get(p.blockId) ?? {};
+    const k = progressOf(p);
+    m[k] = (m[k] ?? 0) + 1;
+    byBlockProgress.set(p.blockId, m);
+  }
+  const [documents, materials, installation, defects] = await Promise.all([
+    documentStats(projectId, req.ctx!.project, f),
+    materialStats(projectId, f),
+    installationStats(projectId, f),
+    defectStats(projectId, f),
+  ]);
   res.json({
+    filter: f,
     documents,
     materials,
     installation,
@@ -154,15 +168,13 @@ p.get('/stats', async (req, res) => {
     areas,
     blocks,
     floors,
-    completed,
+    completed: progress.COMPLETED,
+    progress,
     site: toMap(bySite, 'siteStatus'),
     construction: toMap(byConstruction, 'constructionStatus'),
     quality: toMap(byQuality, 'qualityStatus'),
     sign: toMap(bySign, 'signStatus'),
-    byBlock: blockRows.map((b) => ({
-      ...b,
-      construction: Object.fromEntries(byBlockConstruction.filter((r) => r.blockId === b.id).map((r) => [r.constructionStatus, r._count])),
-    })),
+    byBlock: blockRows.filter((b) => !f.blockId || b.id === f.blockId).map((b) => ({ ...b, progress: byBlockProgress.get(b.id) ?? {} })),
   });
 });
 

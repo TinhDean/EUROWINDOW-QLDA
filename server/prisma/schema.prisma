@@ -1110,3 +1110,19 @@ model DefectRecheck {
 
   @@index([defectId])
 }
+
+// ───────────────────────── Giai đoạn 6: Báo cáo ─────────────────────────
+
+// Bộ lọc hay dùng của từng người, theo dự án và trang (mục 11)
+model SavedFilter {
+  id        String   @id @default(uuid())
+  userId    String
+  projectId String
+  page      String // positions | documents | materials | installation | defects
+  name      String
+  query     String // chuỗi tham số lọc, ví dụ "status=NEW&overdue=true"
+  createdAt DateTime @default(now())
+
+  @@unique([userId, projectId, page, name])
+  @@index([userId, projectId, page])
+}

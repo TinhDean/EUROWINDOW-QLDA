@@ -6,12 +6,13 @@ import { requirePerm } from '../middleware/auth.js';
 import { logActivity, recordStatusChange } from '../lib/audit.js';
 import { optionalDate, optionalString, pagination, param, q } from '../lib/http.js';
 import { badRequest, blocked, conflict, forbidden, notFound, type MissingCondition } from '../lib/errors.js';
-import { memoryUpload } from '../lib/upload.js';
+import { formOnly } from '../lib/upload.js';
 import { parsePayload, stageFiles } from '../lib/requestFiles.js';
 import { assertReferenceableVersion, SIGN_ROLES } from '../lib/documents.js';
 import { signStatusFrom } from '../lib/materialWorkflow.js';
 import { RESOLVED_STATUSES } from '../lib/defectWorkflow.js';
 import { openBlockingDefects, roundDefects } from './defects.js';
+import { dateRange, positionScope, type ReportFilter } from '../lib/progress.js';
 import {
   CRITERIA_SOURCE_TYPES,
   DRAWING_TYPES,
@@ -30,7 +31,6 @@ import {
 } from '../lib/installationWorkflow.js';
 
 export const installationsRouter = Router({ mergeParams: true });
-const upload = memoryUpload();
 type Tx = Prisma.TransactionClient;
 const ENTITY = 'installation_inspection';
 const link = (id: string) => `/inspections/installation/${id}`;
@@ -226,12 +226,12 @@ const listInclude = {
   },
 } satisfies Prisma.InstallationInspectionInclude;
 
-installationsRouter.get('/installation-inspections', async (req, res) => {
-  const { skip, take, page, pageSize } = pagination(req);
+/** Điều kiện lọc danh sách phiếu lắp đặt — dùng chung cho danh sách và xuất Excel. */
+export function installationWhere(req: Request): Prisma.InstallationInspectionWhereInput {
   const search = q(req, 'search');
   const from = q(req, 'from');
   const to = q(req, 'to');
-  const where: Prisma.InstallationInspectionWhereInput = {
+  return {
     projectId: req.ctx!.project.id,
     ...(q(req, 'includeVoided') === 'true' ? {} : { voidedAt: null }),
     ...(q(req, 'stage') ? { stage: q(req, 'stage') as InstallationStage } : {}),
@@ -246,6 +246,11 @@ installationsRouter.get('/installation-inspections', async (req, res) => {
       ? { OR: [{ code: { contains: search, mode: 'insensitive' } }, { minutesNo: { contains: search, mode: 'insensitive' } }, { rounds: { some: { position: { code: { contains: search, mode: 'insensitive' } } } } }] }
       : {}),
   };
+}
+
+installationsRouter.get('/installation-inspections', async (req, res) => {
+  const { skip, take, page, pageSize } = pagination(req);
+  const where = installationWhere(req);
   const [items, total] = await Promise.all([
     prisma.installationInspection.findMany({ where, include: listInclude, orderBy: [{ inspectionDate: 'desc' }, { code: 'desc' }], skip, take }),
     prisma.installationInspection.count({ where }),
@@ -670,7 +675,7 @@ installationsRouter.post('/inspection-rounds/:rid/recheck', requirePerm('INSPECT
   const latest = await latestRoundOf(r.inspectionId, r.positionId);
   if (latest.id !== r.id) throw conflict('Đã có lần kiểm tra mới hơn');
   if (r.result !== 'FAIL') throw conflict('Chỉ kiểm tra lại sau lần kiểm tra Không đạt');
-  if (!r.fixReportedAt) throw blocked('Chưa báo khắc phục', [{ code: 'noFix', message: 'Ghi nhận biện pháp và ảnh sau khắc phục trước khi kiểm tra lại', link: link(r.inspectionId) }]);
+  if (!r.fixReportedAt) throw blocked('Chưa báo khắc phục', [{ code: 'noFix', message: 'Ghi nhận biện pháp khắc phục trước khi kiểm tra lại', link: link(r.inspectionId) }]);
   const template = r.inspection.templateId ? await prisma.checklistTemplateItem.findMany({ where: { templateId: r.inspection.templateId }, orderBy: { sortOrder: 'asc' } }) : [];
   const created = await prisma.$transaction(async (tx) => {
     const n = await tx.inspectionRound.create({
@@ -702,9 +707,6 @@ installationsRouter.post('/installation-inspections/:id/submit', requirePerm('IN
   if (insp.submittedAt) throw conflict('Phiếu đã trình tư vấn');
   const { submittedAt } = z.object({ submittedAt: optionalDate }).parse(req.body);
   const rounds = await prisma.inspectionRound.findMany({ where: { inspectionId: insp.id }, include: { position: { include: { productType: { include: { workItem: true } } } } } });
-  const fieldTests = await prisma.attachment.groupBy({ by: ['entityId'], where: { entityType: 'position', kind: 'FIELD_TEST', voidedAt: null, entityId: { in: rounds.map((r) => r.positionId) } }, _count: true });
-  const ft = new Map(fieldTests.map((f) => [f.entityId, f._count]));
-  const project = req.ctx!.project;
   const missing: MissingCondition[] = [];
   const seen = new Set<string>();
   for (const r of rounds) {
@@ -713,7 +715,7 @@ installationsRouter.post('/installation-inspections/:id/submit', requirePerm('IN
     missing.push(
       ...missingForSubmit(
         { code: r.position.code, qualityStatus: r.position.qualityStatus, signStatus: r.position.signStatus, workItemCode: r.position.productType.workItem.code },
-        { fieldTestWorkItems: project.fieldTestWorkItems, fieldTestCount: ft.get(r.positionId) ?? 0, submittedAt: submittedAt ?? null, link: positionLink(r.positionId) },
+        { submittedAt: submittedAt ?? null, link: positionLink(r.positionId) },
       ).filter((m) => !(m.code === 'submittedAt' && missing.some((x) => x.code === 'submittedAt'))),
     );
   }
@@ -741,7 +743,7 @@ const supervisorSchema = z.object({ result: z.enum(['PASS', 'FAIL']), note: opti
  * Ghi nhận kết quả tư vấn cho một vị trí — theo biên bản/văn bản có chữ ký tư vấn (bắt buộc đính kèm, ít nhất một lần cho phiếu).
  *  Đạt → Đạt nghiệm thu TVGS; không đạt → Tư vấn yêu cầu khắc phục — yêu cầu của tư vấn phải được ghi thành lỗi (nguồn: tư vấn).
  */
-installationsRouter.post('/inspection-rounds/:rid/supervisor-result', requirePerm('INSPECTION_CONCLUDE'), upload.array('files', 5), async (req, res) => {
+installationsRouter.post('/inspection-rounds/:rid/supervisor-result', requirePerm('INSPECTION_CONCLUDE'), formOnly, async (req, res) => {
   const r = await loadRound(req, param(req, 'rid'));
   if (r.kind !== 'SUPERVISOR') throw badRequest('Đây không phải lần ghi nhận kết quả tư vấn');
   if (r.result !== 'PENDING') throw conflict('Đã ghi nhận kết quả tư vấn cho lần này');
@@ -750,8 +752,6 @@ installationsRouter.post('/inspection-rounds/:rid/supervisor-result', requirePer
   const missing: MissingCondition[] = [];
   if (!r.inspection.submittedAt) missing.push({ code: 'notSubmitted', message: 'Phiếu chưa trình tư vấn', link: link(r.inspectionId) });
   if (r.position.qualityStatus !== 'SUBMITTED_TO_SUPERVISOR') missing.push({ code: 'qualityState', message: `${r.position.code}: chưa ở trạng thái Đã trình tư vấn giám sát`, link: positionLink(r.positionId) });
-  const existingDocs = await prisma.attachment.count({ where: { entityType: ENTITY, entityId: r.inspectionId, kind: 'APPROVED', voidedAt: null } });
-  if (files.length === 0 && existingDocs === 0) missing.push({ code: 'supervisorDoc', message: 'Đính biên bản / văn bản có chữ ký tư vấn giám sát' });
   if (body.result === 'FAIL' && !(await roundDefects(r.id)).some((d) => d.source === 'SUPERVISOR')) {
     missing.push({ code: 'noSupervisorDefect', message: 'Ghi yêu cầu của tư vấn thành lỗi (nguồn: Tư vấn giám sát) cho vị trí này trước', link: link(r.inspectionId) });
   }
@@ -866,7 +866,7 @@ const signatureSchema = z.object({
   note: optionalString,
 });
 
-installationsRouter.post('/installation-inspections/:id/signatures', requirePerm('INSPECTION_CREATE'), upload.single('file'), async (req, res) => {
+installationsRouter.post('/installation-inspections/:id/signatures', requirePerm('INSPECTION_CREATE'), formOnly, async (req, res) => {
   const insp = await loadInspection(req, param(req, 'id'));
   assertActive(insp);
   const data = signatureSchema.parse(parsePayload(req));
@@ -953,20 +953,31 @@ installationsRouter.get('/positions/:id/rounds', async (req, res) => {
   });
 });
 
-/** Tỷ lệ đạt ngay lần đầu (nghiệm thu nội bộ) — dùng cho Dashboard. */
-export async function installationStats(projectId: string) {
-  const firstRounds = await prisma.inspectionRound.groupBy({
-    by: ['result'],
-    where: { projectId, roundNo: 1, kind: 'CHECK', inspection: { stage: 'INTERNAL', voidedAt: null }, result: { not: 'PENDING' } },
-    _count: true,
-  });
-  const pass = firstRounds.find((r) => r.result === 'PASS')?._count ?? 0;
-  const total = firstRounds.reduce((s, r) => s + r._count, 0);
-  const [inspections, openRounds] = await Promise.all([
-    prisma.installationInspection.count({ where: { projectId, voidedAt: null } }),
-    prisma.inspectionRound.count({ where: { projectId, result: 'PENDING', inspection: { voidedAt: null } } }),
+/**
+ * Thống kê nghiệm thu lắp đặt cho Dashboard (mục 6.4, 8): tỷ lệ đạt ngay lần đầu và sau khắc phục (nghiệm thu nội bộ),
+ * theo phạm vi vị trí (Block / tầng / hạng mục) và khoảng ngày kiểm tra.
+ */
+export async function installationStats(projectId: string, f: ReportFilter = {}) {
+  const range = dateRange(f);
+  const roundBase: Prisma.InspectionRoundWhereInput = {
+    projectId,
+    kind: 'CHECK',
+    position: positionScope(projectId, f),
+    inspection: { voidedAt: null, ...(range ? { inspectionDate: range } : {}) },
+  };
+  const [first, later, inspections, openRounds, byStage] = await Promise.all([
+    prisma.inspectionRound.groupBy({ by: ['result'], where: { ...roundBase, roundNo: 1, inspection: { ...(roundBase.inspection as object), stage: 'INTERNAL' }, result: { not: 'PENDING' } }, _count: true }),
+    prisma.inspectionRound.groupBy({ by: ['result'], where: { ...roundBase, roundNo: { gt: 1 }, inspection: { ...(roundBase.inspection as object), stage: 'INTERNAL' }, result: { not: 'PENDING' } }, _count: true }),
+    prisma.installationInspection.count({ where: { projectId, voidedAt: null, ...(range ? { inspectionDate: range } : {}), rounds: { some: { position: positionScope(projectId, f) } } } }),
+    prisma.inspectionRound.count({ where: { projectId, result: 'PENDING', position: positionScope(projectId, f), inspection: { voidedAt: null } } }),
+    prisma.installationInspection.groupBy({ by: ['stage'], where: { projectId, voidedAt: null, ...(range ? { inspectionDate: range } : {}), rounds: { some: { position: positionScope(projectId, f) } } }, _count: true }),
   ]);
-  return { inspections, openRounds, firstPass: { pass, total, rate: total ? Math.round((pass / total) * 1000) / 10 : null } };
+  const rate = (rows: { result: string; _count: number }[]) => {
+    const pass = rows.find((r) => r.result === 'PASS')?._count ?? 0;
+    const total = rows.reduce((s, r) => s + r._count, 0);
+    return { pass, fail: total - pass, total, rate: total ? Math.round((pass / total) * 1000) / 10 : null };
+  };
+  return { inspections, openRounds, firstPass: rate(first), afterFix: rate(later), byStage: Object.fromEntries(byStage.map((r) => [r.stage, r._count])) };
 }
 
 export type { ProductPosition };

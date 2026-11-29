@@ -45,6 +45,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
   const e = err as { type?: string; code?: string };
   if (e?.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON không hợp lệ' });
+  if (e?.code === 'LIMIT_UNEXPECTED_FILE') return res.status(400).json({ error: 'Hệ thống không nhận file đính kèm — hồ sơ, ảnh, biên bản lưu bên ngoài' });
   if (e?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'File vượt quá dung lượng cho phép' });
   console.error(err);
   return res.status(500).json({ error: 'Lỗi hệ thống, vui lòng thử lại' });

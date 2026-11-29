@@ -15,8 +15,9 @@ import { logActivity, recordStatusChange } from '../lib/audit.js';
 import { optionalDate, optionalString, pagination, param, q } from '../lib/http.js';
 import { badRequest, blocked, conflict, forbidden, notFound, type MissingCondition } from '../lib/errors.js';
 import { ALLOWED_EXT, ALLOWED_MIME, storage } from '../lib/storage.js';
-import { memoryUpload } from '../lib/upload.js';
+import { formOnly } from '../lib/upload.js';
 import { assertReferenceableVersion, SIGN_ROLES } from '../lib/documents.js';
+import { dateRange, type ReportFilter } from '../lib/progress.js';
 import {
   DISPOSITION_CONFIRM_PERMISSION,
   DISPOSITION_LABEL,
@@ -35,7 +36,6 @@ import {
 } from '../lib/materialWorkflow.js';
 
 export const materialsRouter = Router({ mergeParams: true });
-const upload = memoryUpload();
 const ENTITY = 'material_inspection';
 const LINE_ENTITY = 'material_line';
 type Tx = Prisma.TransactionClient;
@@ -147,7 +147,7 @@ const listInclude = {
   lines: { select: { id: true, materialName: true, materialCode: true, lotNo: true, deliveredQty: true, passedQty: true, failedQty: true, result: true } },
 } satisfies Prisma.MaterialInspectionInclude;
 
-function listWhere(req: Request): Prisma.MaterialInspectionWhereInput {
+export function listWhere(req: Request): Prisma.MaterialInspectionWhereInput {
   const search = q(req, 'search');
   const from = q(req, 'from');
   const to = q(req, 'to');
@@ -189,14 +189,15 @@ materialsRouter.get('/material-inspections', async (req, res) => {
 });
 
 /** Thống kê vật liệu cho Dashboard (mục 8). */
-export async function materialStats(projectId: string) {
-  const base: Prisma.MaterialInspectionWhereInput = { projectId, voidedAt: null };
+export async function materialStats(projectId: string, f: ReportFilter = {}) {
+  const range = dateRange(f);
+  const base: Prisma.MaterialInspectionWhereInput = { projectId, voidedAt: null, ...(f.blockId ? { blockId: f.blockId } : {}), ...(range ? { inspectionDate: range } : {}) };
   const [byStatus, total, dispositions, failedSum, quarantinedLots] = await Promise.all([
     prisma.materialInspection.groupBy({ by: ['inspectionStatus'], where: base, _count: true }),
     prisma.materialInspection.count({ where: base }),
-    prisma.disposition.groupBy({ by: ['type'], where: { projectId, status: { not: 'VOIDED' }, line: { inspection: { voidedAt: null } } }, _sum: { quantity: true } }),
-    prisma.materialInspectionLine.aggregate({ where: { projectId, inspection: { voidedAt: null } }, _sum: { failedQty: true } }),
-    prisma.materialInspectionLine.count({ where: { projectId, inspection: { voidedAt: null }, dispositions: { some: { type: 'QUARANTINE', status: 'CONFIRMED' } } } }),
+    prisma.disposition.groupBy({ by: ['type'], where: { projectId, status: { not: 'VOIDED' }, line: { inspection: base } }, _sum: { quantity: true } }),
+    prisma.materialInspectionLine.aggregate({ where: { projectId, inspection: base }, _sum: { failedQty: true } }),
+    prisma.materialInspectionLine.count({ where: { projectId, inspection: base, dispositions: { some: { type: 'QUARANTINE', status: 'CONFIRMED' } } } }),
   ]);
   const s = Object.fromEntries(byStatus.map((r) => [r.inspectionStatus, r._count]));
   const byDisposition = Object.fromEntries(dispositions.map((d) => [d.type, round3(d._sum.quantity ?? 0)]));
@@ -596,9 +597,9 @@ const confirmSchema = z.object({
 /**
  * Xác nhận hướng xử lý — đúng vai trò:
  *  Trả hàng / đổi hàng: Chỉ huy trưởng, Giám đốc dự án; Cách ly: Bộ phận hồ sơ, Giám đốc dự án;
- *  Chấp nhận có điều kiện: Giám đốc dự án, bắt buộc kèm văn bản chấp thuận của tư vấn.
+ *  Chấp nhận có điều kiện: Giám đốc dự án (văn bản chấp thuận của tư vấn lưu bên ngoài hệ thống).
  */
-materialsRouter.post('/dispositions/:did/confirm', upload.array('files', 5), async (req, res) => {
+materialsRouter.post('/dispositions/:did/confirm', formOnly, async (req, res) => {
   const ctx = req.ctx!;
   const disp = await prisma.disposition.findFirst({ where: { id: param(req, 'did'), projectId: ctx.project.id }, include: { line: { include: { inspection: true } } } });
   if (!disp) throw notFound('Không tìm thấy hướng xử lý');
@@ -607,9 +608,6 @@ materialsRouter.post('/dispositions/:did/confirm', upload.array('files', 5), asy
   if (disp.status !== 'PROPOSED') throw conflict(`Hướng xử lý đang ở trạng thái ${disp.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Đã huỷ'}`);
   const body = confirmSchema.parse(parsePayload(req));
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
-  if (disp.type === 'CONDITIONAL' && files.length === 0) {
-    throw blocked('Thiếu văn bản chấp thuận', [{ code: 'approvalDoc', message: 'Chấp nhận có điều kiện phải đính văn bản chấp thuận của tư vấn giám sát' }]);
-  }
   await checkReplacement(req, body.replacementInspectionId, disp.line.inspectionId);
   const staged = await stageFiles(files);
   const result = await prisma
@@ -742,7 +740,7 @@ const signatureSchema = z.object({
 });
 
 /** QA/QC ghi nhận từng chữ ký trên biên bản (mục 9.4). */
-materialsRouter.post('/material-inspections/:id/signatures', requirePerm('INSPECTION_CREATE'), upload.single('file'), async (req, res) => {
+materialsRouter.post('/material-inspections/:id/signatures', requirePerm('INSPECTION_CREATE'), formOnly, async (req, res) => {
   const insp = await loadInspection(req, param(req, 'id'));
   assertActive(insp);
   const data = signatureSchema.parse(parsePayload(req));
@@ -804,14 +802,13 @@ const supervisorSchema = z.object({
 });
 
 /** Kết quả của tư vấn được QA/QC ghi nhận kèm văn bản của tư vấn (bắt buộc). */
-materialsRouter.post('/material-inspections/:id/supervisor-result', requirePerm('INSPECTION_CONCLUDE'), upload.array('files', 5), async (req, res) => {
+materialsRouter.post('/material-inspections/:id/supervisor-result', requirePerm('INSPECTION_CONCLUDE'), formOnly, async (req, res) => {
   const insp = await loadInspection(req, param(req, 'id'));
   assertActive(insp);
   const body = supervisorSchema.parse(parsePayload(req));
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (insp.approvalStatus !== 'SUBMITTED') throw conflict('Phiếu chưa ở trạng thái Đã trình tư vấn');
   const missing: MissingCondition[] = [];
-  if (files.length === 0) missing.push({ code: 'supervisorDoc', message: 'Đính văn bản / biên bản có xác nhận của tư vấn giám sát' });
   if (body.result === 'REJECTED' && !body.note) missing.push({ code: 'note', message: 'Ghi nội dung tư vấn không chấp nhận' });
   if (missing.length) throw blocked('Chưa đủ điều kiện ghi nhận kết quả tư vấn', missing);
   const staged = await stageFiles(files);

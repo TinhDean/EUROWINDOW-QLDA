@@ -15,9 +15,9 @@ let typeMAT: string;
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
 const today = new Date().toISOString().slice(0, 10);
 
-function transition(user: Api, vid: string, payload: Record<string, unknown>, withFile = false) {
-  const r = user.upload(`/api/projects/${P}/document-versions/${vid}/transition`).field('payload', JSON.stringify(payload));
-  return withFile ? r.attach('files', pdf, { filename: 'phan-hoi.pdf', contentType: 'application/pdf' }) : r;
+// Hệ thống không nhận file: thao tác chỉ gửi dữ liệu (form multipart chỉ có trường payload)
+function transition(user: Api, vid: string, payload: Record<string, unknown>, _legacy = false) {
+  return user.upload(`/api/projects/${P}/document-versions/${vid}/transition`).field('payload', JSON.stringify(payload));
 }
 const sign = (u: Api, vid: string) => transition(u, vid, { action: 'SIGN', signerName: 'Nguyễn Văn A', signerRole: 'PREPARED', signedAt: today });
 const submit = (u: Api, vid: string) => transition(u, vid, { action: 'SUBMIT', submittedAt: today, submittedTo: 'TVGS', transmittalNo: 'TR-001' });
@@ -57,14 +57,15 @@ describe('Bảng chuyển trạng thái (hàm thuần)', () => {
   it('không thao tác nào đưa hồ sơ vào Đã thay thế', () => {
     for (const s of ALL) for (const a of ACTIONS) expect(targetStatus(a, s)).not.toBe('SUPERSEDED');
   });
-  it('ký duyệt bắt buộc file, người duyệt, ngày, mã; mã B bắt buộc ý kiến', () => {
-    const m = missingForAction('APPROVE', { fileCount: 0, approvalGroup: 'APPROVED_WITH_COMMENTS' }).map((x) => x.code);
-    expect(m).toEqual(expect.arrayContaining(['approverName', 'approvedAt', 'approvedFile', 'approvalComments']));
-    expect(missingForAction('APPROVE', { fileCount: 1, approvalGroup: 'REJECTED', approverName: 'x', approvedAt: new Date() }).map((x) => x.code)).toContain('approvalCodeGroup');
+  it('ký duyệt bắt buộc người duyệt, ngày, mã; mã B bắt buộc ý kiến; không còn bắt buộc file', () => {
+    const m = missingForAction('APPROVE', { approvalGroup: 'APPROVED_WITH_COMMENTS' }).map((x) => x.code);
+    expect(m).toEqual(expect.arrayContaining(['approverName', 'approvedAt', 'approvalComments']));
+    expect(m).not.toContain('approvedFile');
+    expect(missingForAction('APPROVE', { approvalGroup: 'REJECTED', approverName: 'x', approvedAt: new Date() }).map((x) => x.code)).toContain('approvalCodeGroup');
   });
-  it('bị trả về: cần file ý kiến hoặc nội dung yêu cầu', () => {
-    expect(missingForAction('REJECT', { fileCount: 0, rejectedAt: new Date(), rejectedByName: 'x' }).map((x) => x.code)).toContain('rejectionNote');
-    expect(missingForAction('REJECT', { fileCount: 0, rejectedAt: new Date(), rejectedByName: 'x', rejectionNote: 'Sửa chi tiết' })).toEqual([]);
+  it('bị trả về: cần nội dung yêu cầu', () => {
+    expect(missingForAction('REJECT', { rejectedAt: new Date(), rejectedByName: 'x' }).map((x) => x.code)).toContain('rejectionNote');
+    expect(missingForAction('REJECT', { rejectedAt: new Date(), rejectedByName: 'x', rejectionNote: 'Sửa chi tiết' })).toEqual([]);
   });
   it('revision mới: chỉ sau Bị trả về hoặc Đã ký duyệt mã B', () => {
     expect(canCreateRevision({ status: 'REJECTED', approvalGroup: 'REJECTED' })).toBeNull();
@@ -97,8 +98,6 @@ describe('Luồng hồ sơ qua API', () => {
     const h = await qaqc.get(`/api/projects/${P}/document-versions/${vid}/history`);
     expect(h.body.items.map((x: { toStatus: string }) => x.toStatus)).toEqual(['APPROVED', 'SUBMITTED', 'SIGNED', 'UNSIGNED']);
     expect(h.body.items[0].role).toBe('DOCUMENT_CONTROL');
-    const files = await qaqc.get(`/api/projects/${P}/attachments?entityType=document_version&entityId=${vid}`);
-    expect(files.body.items[0].kind).toBe('APPROVED');
   });
 
   it('backend từ chối mọi chuyển đổi ngoài bảng', async () => {
@@ -120,13 +119,10 @@ describe('Luồng hồ sơ qua API', () => {
     expect((await transition(qaqc, vid, { action: 'SUPERSEDE' })).status).toBe(400);
   });
 
-  it('không ký duyệt khi thiếu file, thiếu ý kiến với mã B, hoặc dùng mã C', async () => {
+  it('không ký duyệt khi thiếu ý kiến với mã B, hoặc dùng mã C', async () => {
     const { vid } = await createDoc('SD-X-02');
     await sign(qaqc, vid);
     await submit(qaqc, vid);
-    const noFile = await transition(qaqc, vid, { action: 'APPROVE', approvalCodeId: codes.A, approverName: 'x', approvedAt: today });
-    expect(noFile.status).toBe(422);
-    expect(noFile.body.missing.map((m: { code: string }) => m.code)).toContain('approvedFile');
     const noComment = await approve(qaqc, vid, 'B', { approvalComments: '' });
     expect(noComment.body.missing.map((m: { code: string }) => m.code)).toContain('approvalComments');
     const codeC = await approve(qaqc, vid, 'A', { approvalCodeId: codes.C });
@@ -318,23 +314,14 @@ describe('Kiểm thử chống tái phát (các lỗi phát hiện khi review)',
     expect((await sign(qaqc, vid)).status).toBe(200);
   });
 
-  it('[4] file minh chứng của hồ sơ được bảo vệ', async () => {
+  it('[4] hệ thống không nhận file kèm thao tác hồ sơ (hồ sơ lưu bên ngoài)', async () => {
     const { vid } = await createDoc('RV-4');
-    await sign(qaqc, vid);
-    await submit(qaqc, vid);
-    await approve(qaqc, vid, 'A');
-    const files = await cht.get(`/api/projects/${P}/attachments?entityType=document_version&entityId=${vid}`);
-    const approvedFile = files.body.items.find((f: { kind: string }) => f.kind === 'APPROVED');
-    expect((await cht.post(`/api/projects/${P}/attachments/${approvedFile.id}/void`, { reason: 'thử huỷ' })).status).toBe(409);
-    expect((await admin.post(`/api/projects/${P}/attachments/${approvedFile.id}/void`, { reason: 'thử huỷ' })).status).toBe(409);
-    const up = (u: Api, kind: string) =>
-      u.upload(`/api/projects/${P}/attachments`).field('entityType', 'document_version').field('entityId', vid).field('kind', kind).attach('files', pdf, { filename: 'x.pdf', contentType: 'application/pdf' });
-    expect((await up(gs, 'OTHER')).status).toBe(403);
-    expect((await up(qaqc, 'APPROVED')).status).toBe(400);
-    const extra = await up(qaqc, 'OTHER');
-    expect(extra.status).toBe(201);
-    // File bổ sung thường vẫn huỷ được bởi người tải lên
-    expect((await qaqc.post(`/api/projects/${P}/attachments/${extra.body.items[0].id}/void`, { reason: 'tải nhầm' })).status).toBe(200);
+    const r = await qaqc
+      .upload(`/api/projects/${P}/document-versions/${vid}/transition`)
+      .field('payload', JSON.stringify({ action: 'SIGN', signerName: 'A', signerRole: 'PREPARED', signedAt: today }))
+      .attach('files', pdf, { filename: 'x.pdf', contentType: 'application/pdf' });
+    expect(r.status).toBe(400);
+    expect(await prisma.attachment.count({ where: { entityType: 'document_version', entityId: vid } })).toBe(0);
   });
 
   it('[5] không đổi loại hồ sơ sau khi đã ký; chưa ký thì đổi được', async () => {

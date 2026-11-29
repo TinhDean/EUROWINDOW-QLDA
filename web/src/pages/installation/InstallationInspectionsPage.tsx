@@ -9,13 +9,14 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, EmptyState, ErrorBox, Field, MissingList, Modal, PageHeader, Pagination, Spinner, StatCard, StatusBadge } from '../../components/ui';
 import { MINUTES_SIGN_STATUS, QUALITY_STATUS, ROUND_RESULT, STAGE, fmtDate } from '../../lib/labels';
 import type { BlockNode, Category, InstallationInspection, Org } from '../../lib/types';
+import { ExportButton, SavedFilters } from '../../components/reporting';
 
 const FILTERS = ['search', 'stage', 'workItemId', 'blockId', 'signStatus', 'roundResult', 'teamId', 'from', 'to'] as const;
 
 export interface InstallationStats {
   inspections: number;
   openRounds: number;
-  firstPass: { pass: number; total: number; rate: number | null };
+  firstPass: { pass: number; fail: number; total: number; rate: number | null };
 }
 
 export function InstallationInspectionsPage() {
@@ -50,7 +51,13 @@ export function InstallationInspectionsPage() {
       <PageHeader
         title="Nghiệm thu lắp đặt"
         subtitle="Mỗi phiếu ứng với một công đoạn và một hoặc nhiều vị trí. Mỗi lần kiểm tra là một bản ghi riêng; kiểm tra lại không ghi đè lần trước."
-        actions={can('INSPECTION_CREATE') && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>Tạo phiếu</Button>}
+        actions={
+          <>
+            <SavedFilters page="installation" />
+            <ExportButton path="installation-inspections" params={filters} />
+            {can('INSPECTION_CREATE') && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>Tạo phiếu</Button>}
+          </>
+        }
       />
       {s && (
         <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">

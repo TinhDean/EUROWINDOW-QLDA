@@ -1,253 +1,228 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import clsx from 'clsx';
 import { api, qs } from '../lib/api';
 import { useProject } from '../lib/project';
-import { CONSTRUCTION_STATUS, QUALITY_STATUS, SITE_STATUS } from '../lib/labels';
-import { Card, EmptyState, ErrorBox, PageHeader, Spinner, StatCard, toneDot } from '../components/ui';
-import type { BlockNode } from '../lib/types';
+import { Card, EmptyState, ErrorBox, PageHeader, Spinner, StatCard } from '../components/ui';
+import { BarList, Legend, RateTile, StackedBar, WeeklyBars, type Segment } from '../components/charts';
+import { ExportButton, FloorGridModal, ReportFilterBar, useReportFilters, type ReportFilters } from '../components/reporting';
+import { PROGRESS, PROGRESS_ORDER, fmtQty } from '../lib/labels';
 import type { MaterialStats } from './materials/MaterialInspectionsPage';
 import type { InstallationStats } from './installation/InstallationInspectionsPage';
 import type { DefectStats } from './defects/DefectsPage';
-import { fmtQty } from '../lib/labels';
 
 interface Stats {
   total: number;
   areas: number;
-  blocks: number;
   floors: number;
   completed: number;
-  site: Record<string, number>;
-  construction: Record<string, number>;
+  progress: Record<string, number>;
   quality: Record<string, number>;
-  sign: Record<string, number>;
-  byBlock: { id: string; code: string; name: string; construction: Record<string, number> }[];
-  materials: MaterialStats;
-  installation: InstallationStats;
-  defects: DefectStats;
+  byBlock: { id: string; code: string; progress: Record<string, number> }[];
   documents: { total: number; byStatus: Record<string, number>; approvedA: number; approvedB: number; revising: number; overdue: number };
+  materials: MaterialStats;
+  installation: InstallationStats & { afterFix: { pass: number; fail: number; total: number; rate: number | null } };
+  defects: DefectStats;
 }
+interface Matrix {
+  blocks: { id: string; code: string; floors: { id: string; code: string; name: string; total: number; progress: Record<string, number> }[] }[];
+}
+
+/** Tham số lọc áp cho từng danh sách — để số trên Dashboard khớp với danh sách khi bấm vào. */
+const scopeFor = (f: ReportFilters) => ({
+  positions: { blockId: f.blockId, floorId: f.floorId, workItemId: f.workItemId },
+  defects: { blockId: f.blockId, floorId: f.floorId, workItemId: f.workItemId, from: f.from, to: f.to },
+  materials: { blockId: f.blockId, from: f.from, to: f.to },
+  documents: { blockId: f.blockId, workItemId: f.workItemId, from: f.from, to: f.to },
+});
 
 export function DashboardPage() {
   const { projectId, project } = useProject();
-  const [blockId, setBlockId] = useState('');
-  const statsQ = useQuery({
-    queryKey: ['stats', projectId, blockId],
-    queryFn: () => api.get<Stats>(`/projects/${projectId}/stats`, { blockId }),
-  });
-  const treeQ = useQuery({ queryKey: ['tree', projectId], queryFn: () => api.get<{ tree: BlockNode[] }>(`/projects/${projectId}/tree`) });
-
+  const [f, setF, clear] = useReportFilters();
+  const [floorGrid, setFloorGrid] = useState<string | null>(null);
+  const statsQ = useQuery({ queryKey: ['stats', projectId, f], queryFn: () => api.get<Stats>(`/projects/${projectId}/stats`, f), placeholderData: (p) => p });
+  const matrixQ = useQuery({ queryKey: ['matrix', projectId, f.blockId, f.workItemId], queryFn: () => api.get<Matrix>(`/projects/${projectId}/reports/matrix`, { blockId: f.blockId, workItemId: f.workItemId }) });
   const s = statsQ.data;
-  const link = (params: Record<string, string>) => `/project${qs({ tab: 'positions', blockId, ...params })}`;
+  const sc = scopeFor(f);
+  const pos = (p: Record<string, string>) => `/project${qs({ tab: 'positions', ...sc.positions, ...p })}`;
+  const def = (p: Record<string, string>) => `/defects${qs({ ...sc.defects, ...p })}`;
+  const mat = (p: Record<string, string>) => `/inspections/materials${qs({ ...sc.materials, ...p })}`;
+  const doc = (p: Record<string, string>) => `/documents${qs({ ...sc.documents, ...p })}`;
+  const progressSegs = (counts: Record<string, number>, extra: Record<string, string> = {}): Segment[] =>
+    PROGRESS_ORDER.map((k) => ({ key: k, label: PROGRESS[k].label, color: PROGRESS[k].color, value: counts[k] ?? 0, to: pos({ progress: k, ...extra }) }));
 
   return (
     <div>
-      <PageHeader
-        title="Dashboard"
-        subtitle={`${project?.code} — ${project?.name}`}
-        actions={
-          <select className="input w-44 py-1.5" value={blockId} onChange={(e) => setBlockId(e.target.value)} aria-label="Lọc theo Block">
-            <option value="">Tất cả Block</option>
-            {treeQ.data?.tree.map((b) => (
-              <option key={b.id} value={b.id}>
-                Block {b.code}
-              </option>
-            ))}
-          </select>
-        }
-      />
+      <PageHeader title="Dashboard" subtitle={`${project?.code} — ${project?.name}`} actions={<ExportButton path="summary" params={f} label="Xuất báo cáo tổng hợp" />} />
+      <ReportFilterBar value={f} onChange={setF} onClear={clear} />
       {statsQ.isLoading && <Spinner />}
       <ErrorBox error={statsQ.error} />
       {s && (
-        <section className="mb-5">
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Hồ sơ</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-9">
-            <StatCard label="Tổng số hồ sơ" value={s.documents.total} tone="slate" to="/documents" />
-            <StatCard label="Chưa ký" value={s.documents.byStatus.UNSIGNED ?? 0} tone="gray" to="/documents?status=UNSIGNED&effective=false" />
-            <StatCard label="Đã ký" value={s.documents.byStatus.SIGNED ?? 0} tone="violet" to="/documents?status=SIGNED&effective=false" />
-            <StatCard label="Đang trình duyệt" value={s.documents.byStatus.SUBMITTED ?? 0} tone="blue" to="/documents?status=SUBMITTED&effective=false" />
-            <StatCard label="Đã ký duyệt (A)" value={s.documents.approvedA} tone="green" to="/documents?approvalGroup=APPROVED" />
-            <StatCard label="Duyệt kèm ý kiến (B)" value={s.documents.approvedB} tone="amber" to="/documents?approvalGroup=APPROVED_WITH_COMMENTS" />
-            <StatCard label="Bị trả về" value={s.documents.byStatus.REJECTED ?? 0} tone="red" to="/documents?status=REJECTED&effective=false" />
-            <StatCard label="Đang lập revision mới" value={s.documents.revising} tone="blue" to="/documents?revising=true" />
-            <StatCard label="Chờ ký / duyệt quá hạn" value={s.documents.overdue} tone="red" to="/documents?overdue=true" />
-          </div>
-        </section>
-      )}
-      {s && (
-        <section className="mb-5">
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Nghiệm thu vật liệu</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
-            <StatCard label="Tổng số phiếu" value={s.materials.total} tone="slate" to="/inspections/materials" />
-            <StatCard label="Đang chờ nghiệm thu" value={s.materials.waiting} tone="blue" to="/inspections/materials?inspectionStatus=NOT_INSPECTED,INSPECTING" />
-            <StatCard label="Phiếu đạt" value={s.materials.byStatus.PASSED ?? 0} tone="green" to="/inspections/materials?inspectionStatus=PASSED" />
-            <StatCard label="Đạt một phần" value={s.materials.byStatus.PARTIAL ?? 0} tone="amber" to="/inspections/materials?inspectionStatus=PARTIAL" />
-            <StatCard label="Phiếu không đạt" value={s.materials.byStatus.FAILED ?? 0} tone="red" to="/inspections/materials?inspectionStatus=FAILED" />
-            <StatCard label="Chờ bổ sung hồ sơ" value={s.materials.byStatus.AWAITING_DOCS ?? 0} tone="violet" to="/inspections/materials?inspectionStatus=AWAITING_DOCS" />
-            <StatCard label="Lô đang cách ly" value={s.materials.quarantinedLots} tone="red" to="/inspections/materials?quarantined=true" />
-            <StatCard
-              label="SL không đạt theo hướng xử lý"
-              value={fmtQty(s.materials.failedQty)}
-              tone="amber"
-              hint={`Trả ${fmtQty(s.materials.byDisposition.RETURN ?? 0)} · Đổi ${fmtQty(s.materials.byDisposition.EXCHANGE ?? 0)} · Cách ly ${fmtQty(s.materials.byDisposition.QUARANTINE ?? 0)} · Có ĐK ${fmtQty(s.materials.byDisposition.CONDITIONAL ?? 0)} · Chưa xử lý ${fmtQty(s.materials.byDisposition.NONE ?? 0)}`}
-            />
-          </div>
-        </section>
-      )}
-      {s && (
-        <section className="mb-5">
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Quản lý lỗi</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
-            <StatCard label="Tổng số lỗi" value={s.defects.total} tone="slate" to="/defects" />
-            <StatCard label="Lỗi mới phát sinh" value={s.defects.byStatus.NEW ?? 0} tone="red" to="/defects?status=NEW" />
-            <StatCard label="Lỗi đang xử lý" value={s.defects.inProgress} tone="blue" to="/defects?status=REPORTED,IN_PROGRESS" />
-            <StatCard label="Chờ kiểm tra lại" value={s.defects.byStatus.AWAITING_RECHECK ?? 0} tone="violet" to="/defects?status=AWAITING_RECHECK" />
-            <StatCard label="Lỗi đã đóng" value={s.defects.byStatus.CLOSED ?? 0} tone="green" to="/defects?status=CLOSED" />
-            <StatCard label="Lỗi quá hạn" value={s.defects.overdue} tone="red" to="/defects?overdue=true" />
-            <StatCard label="Nghiêm trọng đang mở" value={s.defects.criticalOpen} tone="red" hint={`TB khắc phục ${s.defects.avgFixDays ?? '—'} ngày`} to="/defects?severityCode=CRITICAL&open=true" />
-          </div>
-          <div className="mt-3 grid gap-3 lg:grid-cols-3">
-            <Breakdown title="Lỗi theo hạng mục" data={s.defects.byWorkItem} />
-            <Breakdown title="Lỗi theo loại" data={s.defects.byType} />
-            <Breakdown title="Lỗi theo đơn vị chịu trách nhiệm" data={s.defects.byResponsible} />
-          </div>
-        </section>
-      )}
-      {s && s.total === 0 && (
-        <Card>
-          <EmptyState
-            title="Dự án chưa có vị trí sản phẩm"
-            description="Vào mục Dự án để tạo cấu trúc Block, tầng, khu vực và nhập danh sách vị trí từ Excel."
-          />
-        </Card>
-      )}
-      {s && s.total > 0 && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           <section>
-            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Nghiệm thu lắp đặt (đếm theo vị trí)</h2>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-              <StatCard label="Tổng số vị trí" value={s.total.toLocaleString('vi-VN')} hint={`${s.areas} khu vực · ${s.floors} tầng`} tone="slate" to={link({})} />
-              <StatCard label="Chưa có mặt bằng" value={s.site.NOT_READY ?? 0} tone="gray" to={link({ siteStatus: 'NOT_READY' })} />
-              <StatCard label="Đã có mặt bằng" value={s.site.READY ?? 0} tone="blue" to={link({ siteStatus: 'READY' })} />
-              <StatCard label="Bị vướng/cấn" value={s.site.OBSTRUCTED ?? 0} tone="red" to={link({ siteStatus: 'OBSTRUCTED' })} />
-              <StatCard label="Đang thi công" value={s.construction.IN_PROGRESS ?? 0} tone="blue" to={link({ constructionStatus: 'IN_PROGRESS' })} />
-              <StatCard label="Đã lắp đặt" value={s.construction.INSTALLED ?? 0} tone="green" to={link({ constructionStatus: 'INSTALLED' })} />
-              <StatCard label="Đã nghiệm thu nội bộ" value={s.quality.INTERNAL_PASSED ?? 0} tone="teal" to={link({ qualityStatus: 'INTERNAL_PASSED' })} />
-              <StatCard label="Đã nghiệm thu TVGS" value={s.quality.SUPERVISOR_PASSED ?? 0} tone="green" to={link({ qualityStatus: 'SUPERVISOR_PASSED' })} />
-              <StatCard label="Hoàn thành" value={s.completed} tone="green" hint="Lắp đặt + TVGS đạt + ký đủ" to={link({ completed: 'true' })} />
-              <StatCard label="Không đạt – cần khắc phục" value={s.quality.FAILED_NEEDS_FIX ?? 0} tone="red" to={link({ qualityStatus: 'FAILED_NEEDS_FIX' })} />
-              <StatCard label="Đã trình TVGS (chờ kết quả)" value={s.quality.SUBMITTED_TO_SUPERVISOR ?? 0} tone="blue" to={link({ qualityStatus: 'SUBMITTED_TO_SUPERVISOR' })} />
+            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Tiến độ nghiệm thu lắp đặt (đếm theo vị trí)</h2>
+            {s.total === 0 ? (
+              <Card><EmptyState title="Không có vị trí trong phạm vi lọc" /></Card>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
+                  <StatCard label="Tổng số vị trí" value={s.total.toLocaleString('vi-VN')} hint={`${s.areas} khu vực · ${s.floors} tầng`} tone="slate" to={pos({})} />
+                  {PROGRESS_ORDER.map((k) => (
+                    <StatCard key={k} label={PROGRESS[k].label} value={s.progress[k] ?? 0} tone={PROGRESS[k].tone} hint={`${s.total ? Math.round(((s.progress[k] ?? 0) / s.total) * 100) : 0}%`} to={pos({ progress: k })} />
+                  ))}
+                </div>
+                <div className="mt-4 grid gap-4 xl:grid-cols-2">
+                  <Card title="Tiến độ theo Block (số vị trí)">
+                    <div className="space-y-3">
+                      {s.byBlock.map((b) => {
+                        const total = Object.values(b.progress).reduce((a, n) => a + n, 0);
+                        return (
+                          <div key={b.id} className="flex items-center gap-3">
+                            <div className="w-16 shrink-0 text-sm font-medium text-slate-700">Block {b.code}</div>
+                            <div className="flex-1"><StackedBar segments={progressSegs(b.progress, { blockId: b.id })} total={total} /></div>
+                            <div className="w-24 shrink-0 text-right text-xs tabular-nums text-slate-600">{total} · {total ? Math.round(((b.progress.COMPLETED ?? 0) / total) * 100) : 0}% HT</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <Legend segments={progressSegs(s.progress)} />
+                  </Card>
+                  <Card title="Tỷ lệ đạt">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <RateTile title="Nghiệm thu nội bộ — đạt ngay lần đầu" pass={s.installation.firstPass.pass} fail={s.installation.firstPass.fail} to="/inspections/installation?stage=INTERNAL" />
+                      <RateTile title="Nghiệm thu nội bộ — kiểm tra lại sau khắc phục" pass={s.installation.afterFix.pass} fail={s.installation.afterFix.fail} />
+                      <RateTile
+                        title="Vật liệu — phiếu đạt hoàn toàn"
+                        pass={s.materials.byStatus.PASSED ?? 0}
+                        fail={(s.materials.byStatus.FAILED ?? 0) + (s.materials.byStatus.PARTIAL ?? 0)}
+                        hint={`${s.materials.byStatus.PARTIAL ?? 0} đạt một phần`}
+                        to={mat({ inspectionStatus: 'PASSED' })}
+                      />
+                      <div className="card p-4 text-sm">
+                        <div className="text-xs font-medium text-slate-500">Trình tư vấn giám sát</div>
+                        <div className="mt-1 text-2xl font-semibold tabular-nums">{s.quality.SUBMITTED_TO_SUPERVISOR ?? 0}</div>
+                        <div className="mt-1.5 text-xs text-slate-500">vị trí đã trình, chờ kết quả · {s.quality.SUPERVISOR_REQUESTED_FIX ?? 0} vị trí tư vấn yêu cầu khắc phục</div>
+                      </div>
+                    </div>
+                  </Card>
+                </div>
+              </>
+            )}
+          </section>
+
+          <Card title="Ma trận Block × tầng — bấm một ô để xem từng vị trí của tầng">
+            {matrixQ.isLoading && <Spinner />}
+            {matrixQ.data && <MatrixTable data={matrixQ.data} highlightFloor={f.floorId} onOpen={setFloorGrid} />}
+          </Card>
+
+          <section>
+            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Hồ sơ</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-9">
+              <StatCard label="Tổng số hồ sơ" value={s.documents.total} tone="slate" to={doc({})} />
+              <StatCard label="Chưa ký" value={s.documents.byStatus.UNSIGNED ?? 0} tone="gray" to={doc({ status: 'UNSIGNED', effective: 'false' })} />
+              <StatCard label="Đã ký" value={s.documents.byStatus.SIGNED ?? 0} tone="violet" to={doc({ status: 'SIGNED', effective: 'false' })} />
+              <StatCard label="Đang trình duyệt" value={s.documents.byStatus.SUBMITTED ?? 0} tone="blue" to={doc({ status: 'SUBMITTED', effective: 'false' })} />
+              <StatCard label="Đã ký duyệt (A)" value={s.documents.approvedA} tone="green" to={doc({ approvalGroup: 'APPROVED' })} />
+              <StatCard label="Duyệt kèm ý kiến (B)" value={s.documents.approvedB} tone="amber" to={doc({ approvalGroup: 'APPROVED_WITH_COMMENTS' })} />
+              <StatCard label="Bị trả về" value={s.documents.byStatus.REJECTED ?? 0} tone="red" to={doc({ status: 'REJECTED', effective: 'false' })} />
+              <StatCard label="Đang lập revision mới" value={s.documents.revising} tone="blue" to={doc({ revising: 'true' })} />
+              <StatCard label="Chờ ký / duyệt quá hạn" value={s.documents.overdue} tone="red" to={doc({ overdue: 'true' })} />
+            </div>
+          </section>
+
+          <section>
+            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Nghiệm thu vật liệu {f.floorId || f.workItemId ? '(lọc theo Block và ngày)' : ''}</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+              <StatCard label="Tổng số phiếu" value={s.materials.total} tone="slate" to={mat({})} />
+              <StatCard label="Đang chờ nghiệm thu" value={s.materials.waiting} tone="blue" to={mat({ inspectionStatus: 'NOT_INSPECTED,INSPECTING' })} />
+              <StatCard label="Phiếu đạt" value={s.materials.byStatus.PASSED ?? 0} tone="green" to={mat({ inspectionStatus: 'PASSED' })} />
+              <StatCard label="Phiếu không đạt" value={s.materials.byStatus.FAILED ?? 0} tone="red" to={mat({ inspectionStatus: 'FAILED' })} />
+              <StatCard label="Chờ bổ sung hồ sơ" value={s.materials.byStatus.AWAITING_DOCS ?? 0} tone="violet" to={mat({ inspectionStatus: 'AWAITING_DOCS' })} />
+              <StatCard label="Lô đang cách ly" value={s.materials.quarantinedLots} tone="red" to={mat({ quarantined: 'true' })} />
               <StatCard
-                label="Tỷ lệ đạt lần đầu"
-                value={s.installation.firstPass.rate == null ? '—' : `${s.installation.firstPass.rate}%`}
-                tone="teal"
-                hint={`Nghiệm thu nội bộ: ${s.installation.firstPass.pass}/${s.installation.firstPass.total}`}
-                to="/inspections/installation?stage=INTERNAL"
+                label="SL không đạt theo hướng xử lý"
+                value={fmtQty(s.materials.failedQty)}
+                tone="amber"
+                hint={`Trả ${fmtQty(s.materials.byDisposition.RETURN ?? 0)} · Đổi ${fmtQty(s.materials.byDisposition.EXCHANGE ?? 0)} · Cách ly ${fmtQty(s.materials.byDisposition.QUARANTINE ?? 0)} · Có ĐK ${fmtQty(s.materials.byDisposition.CONDITIONAL ?? 0)} · Chưa xử lý ${fmtQty(s.materials.byDisposition.NONE ?? 0)}`}
               />
             </div>
           </section>
 
-          <div className="grid gap-5 xl:grid-cols-2">
-            <Card title="Tiến độ thi công theo Block (số vị trí)">
-              <StackedBars rows={s.byBlock.map((b) => ({ label: `Block ${b.code}`, values: b.construction }))} map={CONSTRUCTION_STATUS} />
-            </Card>
-            <Card title="Trạng thái chất lượng">
-              <Distribution values={s.quality} map={QUALITY_STATUS} total={s.total} />
-              <p className="mt-3 text-xs text-slate-500">Số liệu lỗi được bổ sung khi triển khai giai đoạn 5.</p>
-            </Card>
-          </div>
-          <Card title="Trạng thái mặt bằng">
-            <Distribution values={s.site} map={SITE_STATUS} total={s.total} />
-          </Card>
+          <section>
+            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Quản lý lỗi</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+              <StatCard label="Tổng số lỗi" value={s.defects.total} tone="slate" to={def({})} />
+              <StatCard label="Mới phát sinh" value={s.defects.byStatus.NEW ?? 0} tone="red" to={def({ status: 'NEW' })} />
+              <StatCard label="Đang xử lý" value={s.defects.inProgress} tone="blue" to={def({ status: 'REPORTED,IN_PROGRESS' })} />
+              <StatCard label="Chờ kiểm tra lại" value={s.defects.byStatus.AWAITING_RECHECK ?? 0} tone="violet" to={def({ status: 'AWAITING_RECHECK' })} />
+              <StatCard label="Đã đóng" value={s.defects.byStatus.CLOSED ?? 0} tone="green" to={def({ status: 'CLOSED' })} />
+              <StatCard label="Quá hạn" value={s.defects.overdue} tone="red" to={def({ overdue: 'true' })} />
+              <StatCard label="Nghiêm trọng đang mở" value={s.defects.criticalOpen} tone="red" hint={`TB khắc phục ${s.defects.avgFixDays ?? '—'} ngày`} to={def({ severityCode: 'CRITICAL', open: 'true' })} />
+            </div>
+            <div className="mt-4 grid gap-4 lg:grid-cols-2 xl:grid-cols-4">
+              <Card title="Lỗi phát sinh / đóng theo tuần">
+                <WeeklyBars data={s.defects.trend} series={[{ key: 'opened', label: 'Phát sinh', color: '#f47230' }, { key: 'closed', label: 'Đóng', color: '#257de0' }]} />
+              </Card>
+              <Card title="Lỗi theo hạng mục"><BarList rows={breakdown(s.defects.byWorkItem)} color="#ec4647" /></Card>
+              <Card title="Lỗi theo loại"><BarList rows={breakdown(s.defects.byType)} color="#ec4647" /></Card>
+              <Card title="Lỗi theo mức độ"><BarList rows={breakdown(s.defects.bySeverity)} color="#ec4647" /></Card>
+            </div>
+          </section>
         </div>
       )}
+      {floorGrid && <FloorGridModal floorId={floorGrid} workItemId={f.workItemId || undefined} onClose={() => setFloorGrid(null)} />}
     </div>
   );
 }
 
-function StackedBars({ rows, map }: { rows: { label: string; values: Record<string, number> }[]; map: typeof CONSTRUCTION_STATUS }) {
-  const keys = Object.keys(map);
-  if (rows.length === 0) return <EmptyState title="Chưa có Block" />;
-  return (
-    <div>
-      <div className="space-y-2.5">
-        {rows.map((r) => {
-          const total = keys.reduce((s, k) => s + (r.values[k] ?? 0), 0);
-          return (
-            <div key={r.label} className="flex items-center gap-3">
-              <div className="w-20 shrink-0 text-sm font-medium text-slate-700">{r.label}</div>
-              <div className="flex h-5 flex-1 overflow-hidden rounded bg-slate-100">
-                {keys.map((k) =>
-                  r.values[k] ? (
-                    <div
-                      key={k}
-                      className={clsx(toneDot[map[k].tone], 'h-full')}
-                      style={{ width: `${(r.values[k] / total) * 100}%` }}
-                      title={`${map[k].label}: ${r.values[k]}`}
-                    />
-                  ) : null,
-                )}
-              </div>
-              <div className="w-14 shrink-0 text-right text-sm tabular-nums text-slate-600">{total}</div>
-            </div>
-          );
-        })}
-      </div>
-      <Legend map={map} />
-    </div>
-  );
-}
+const breakdown = (m: Record<string, { total: number; open: number }>) =>
+  Object.entries(m)
+    .sort((a, b) => b[1].total - a[1].total)
+    .slice(0, 8)
+    .map(([label, v]) => ({ label, value: v.total, sub: `${v.open} mở` }));
 
-function Distribution({ values, map, total }: { values: Record<string, number>; map: typeof CONSTRUCTION_STATUS; total: number }) {
+/** Ma trận Block × tầng: hàng là tầng (cao xuống thấp), cột là Block; mỗi ô thanh xếp chồng nhỏ + tổng + % hoàn thành. */
+function MatrixTable({ data, highlightFloor, onOpen }: { data: Matrix; highlightFloor?: string; onOpen: (floorId: string) => void }) {
+  const floorCodes = [...new Set(data.blocks.flatMap((b) => b.floors.map((f) => f.code)))].sort((a, b) => b.localeCompare(a, 'vi', { numeric: true }));
+  if (data.blocks.length === 0) return <EmptyState title="Chưa có Block" />;
   return (
-    <ul className="space-y-1.5">
-      {Object.entries(map).map(([k, def]) => {
-        const v = values[k] ?? 0;
-        return (
-          <li key={k} className="flex items-center gap-3 text-sm">
-            <span className={clsx('h-2.5 w-2.5 shrink-0 rounded-full', toneDot[def.tone])} />
-            <span className="flex-1 text-slate-700">{def.label}</span>
-            <span className="w-28">
-              <span className="block h-1.5 rounded bg-slate-100">
-                <span className={clsx('block h-1.5 rounded', toneDot[def.tone])} style={{ width: `${total ? (v / total) * 100 : 0}%` }} />
-              </span>
-            </span>
-            <span className="w-12 text-right tabular-nums text-slate-600">{v}</span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function Legend({ map }: { map: typeof CONSTRUCTION_STATUS }) {
-  return (
-    <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1">
-      {Object.entries(map).map(([k, d]) => (
-        <span key={k} className="flex items-center gap-1.5 text-xs text-slate-600">
-          <span className={clsx('h-2.5 w-2.5 rounded-sm', toneDot[d.tone])} />
-          {d.label}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function Breakdown({ title, data }: { title: string; data: Record<string, { total: number; open: number }> }) {
-  const rows = Object.entries(data).sort((a, b) => b[1].total - a[1].total).slice(0, 6);
-  const max = Math.max(1, ...rows.map(([, v]) => v.total));
-  return (
-    <div className="card p-3">
-      <div className="mb-2 text-xs font-semibold text-slate-600">{title}</div>
-      {rows.length === 0 && <p className="text-xs text-slate-400">Chưa có dữ liệu</p>}
-      <ul className="space-y-1.5">
-        {rows.map(([k, v]) => (
-          <li key={k} className="text-xs">
-            <div className="flex justify-between"><span className="truncate text-slate-700">{k}</span><span className="tabular-nums text-slate-600">{v.open} mở / {v.total}</span></div>
-            <div className="mt-0.5 h-1.5 rounded bg-slate-100"><div className="h-1.5 rounded bg-red-400" style={{ width: `${(v.total / max) * 100}%` }} /></div>
-          </li>
-        ))}
-      </ul>
+    <div className="overflow-x-auto">
+      <table className="min-w-full border-separate border-spacing-1 text-xs">
+        <thead>
+          <tr>
+            <th className="w-16 text-left font-semibold text-slate-500">Tầng</th>
+            {data.blocks.map((b) => <th key={b.id} className="min-w-[160px] text-left font-semibold text-slate-600">Block {b.code}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {floorCodes.map((code) => (
+            <tr key={code}>
+              <td className="font-medium text-slate-600">{code}</td>
+              {data.blocks.map((b) => {
+                const fl = b.floors.find((x) => x.code === code);
+                if (!fl) return <td key={b.id} className="rounded bg-slate-50" />;
+                const done = fl.progress.COMPLETED ?? 0;
+                return (
+                  <td key={b.id} className="p-0">
+                    <button
+                      onClick={() => fl.total && onOpen(fl.id)}
+                      disabled={!fl.total}
+                      className={`block w-full rounded border p-1.5 text-left hover:border-brand-400 hover:bg-brand-50/40 disabled:cursor-default disabled:opacity-50 ${highlightFloor === fl.id ? 'border-brand-500' : 'border-slate-200'}`}
+                      title={PROGRESS_ORDER.filter((k) => fl.progress[k]).map((k) => `${PROGRESS[k].label}: ${fl.progress[k]}`).join('\n')}
+                    >
+                      <StackedBar segments={PROGRESS_ORDER.map((k) => ({ key: k, label: PROGRESS[k].label, color: PROGRESS[k].color, value: fl.progress[k] ?? 0 }))} total={fl.total} height={10} />
+                      <div className="mt-1 flex justify-between tabular-nums text-slate-600">
+                        <span>{fl.total} vị trí</span>
+                        <span>{fl.total ? Math.round((done / fl.total) * 100) : 0}% HT</span>
+                      </div>
+                    </button>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <Legend segments={PROGRESS_ORDER.map((k) => ({ key: k, label: PROGRESS[k].label, color: PROGRESS[k].color, value: 0 }))} showValues={false} />
     </div>
   );
 }

@@ -7,7 +7,6 @@ import { api } from '../../lib/api';
 import { useProject } from '../../lib/project';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmDialog, ErrorBox, Field, Modal, PageHeader, Spinner, StatusBadge } from '../../components/ui';
-import { AttachmentsPanel } from '../../components/Attachments';
 import { ACTION_LABELS, APPROVAL_GROUP, DOC_STATUS, ROLE_LABELS, SIGN_METHOD, SIGN_ROLE_LABELS, fmtDate, fmtDateTime } from '../../lib/labels';
 import type { ApprovalCode, DocReference, DocumentItem, DocumentVersion, Signature, ActivityLog } from '../../lib/types';
 import { ACTION_META, TransitionModal, type DocAction } from './TransitionModal';
@@ -263,7 +262,6 @@ function VersionCard({
   onAction: (a: DocAction) => void;
   onAddSignature: () => void;
 }) {
-  const [showFiles, setShowFiles] = useState(isCurrent || ['UNSIGNED', 'SIGNED', 'SUBMITTED'].includes(v.status));
   const dead = v.status === 'SUPERSEDED' || v.status === 'VOIDED';
   return (
     <section className={clsx('card overflow-hidden', isCurrent && 'ring-2 ring-emerald-400', dead && 'bg-slate-50')}>
@@ -343,16 +341,6 @@ function VersionCard({
           )}
         </div>
 
-        <div>
-          <button className="text-xs font-semibold uppercase tracking-wide text-brand-700 hover:underline" onClick={() => setShowFiles((s) => !s)}>
-            {showFiles ? 'Ẩn file đính kèm' : 'Xem file đính kèm'}
-          </button>
-          {showFiles && (
-            <div className="mt-2">
-              <AttachmentsPanel entityType="document_version" entityId={v.id} kinds={['OTHER']} canUpload={!dead} />
-            </div>
-          )}
-        </div>
       </div>
     </section>
   );
@@ -371,12 +359,10 @@ function SignatureModal({ version, onClose, onDone }: { version: DocumentVersion
   const { projectId } = useProject();
   const toast = useToast();
   const [f, setF] = useState({ signerName: '', organization: '', signRole: 'CHECKED', signedAt: new Date().toISOString().slice(0, 10), method: 'WET_SCAN', note: '' });
-  const [file, setFile] = useState<File | null>(null);
   const m = useMutation({
     mutationFn: () => {
       const fd = new FormData();
       fd.append('payload', JSON.stringify(f));
-      if (file) fd.append('file', file);
       return api.upload(`/projects/${projectId}/document-versions/${version.id}/signatures`, fd);
     },
     onSuccess: () => {
@@ -412,9 +398,6 @@ function SignatureModal({ version, onClose, onDone }: { version: DocumentVersion
           <select className="input" value={f.method} onChange={set('method')}>
             {Object.entries(SIGN_METHOD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
-        </Field>
-        <Field label="File minh chứng">
-          <input type="file" accept=".pdf,image/*" className="input py-1.5" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </Field>
       </div>
     </Modal>

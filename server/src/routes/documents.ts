@@ -8,7 +8,7 @@ import { logActivity, recordStatusChange } from '../lib/audit.js';
 import { optionalDate, optionalString, pagination, param, q } from '../lib/http.js';
 import { badRequest, blocked, conflict, forbidden, notFound } from '../lib/errors.js';
 import { ALLOWED_EXT, ALLOWED_MIME, storage } from '../lib/storage.js';
-import { memoryUpload } from '../lib/upload.js';
+import { formOnly } from '../lib/upload.js';
 import {
   STATUS_LABEL,
   canCreateRevision,
@@ -20,9 +20,9 @@ import {
   type DocumentAction,
 } from '../lib/documentWorkflow.js';
 import { SIGN_ROLES, ensureApprovalCodes, notify, syncDocument } from '../lib/documents.js';
+import { dateRange, parseReportFilter, type ReportFilter } from '../lib/progress.js';
 
 export const documentsRouter = Router({ mergeParams: true });
-const upload = memoryUpload();
 
 // ───────── Bảng mã duyệt theo dự án ─────────
 
@@ -97,6 +97,8 @@ export function documentWhere(req: Request): Prisma.DocumentWhereInput {
   if (blockId) and.push({ OR: [{ blockIds: { has: blockId } }, { blockIds: { isEmpty: true } }] });
   if (q(req, 'overdue') === 'true') and.push(overdueWhere(project));
   if (q(req, 'productTypeId')) and.push({ scopes: { some: { productTypeId: q(req, 'productTypeId') } } });
+  const created = dateRange(parseReportFilter(req.query as Record<string, unknown>));
+  if (created) and.push({ createdAt: created });
   return {
     projectId: project.id,
     ...(q(req, 'includeVoided') === 'true' ? {} : { voidedAt: null }),
@@ -135,8 +137,15 @@ documentsRouter.get('/documents', async (req, res) => {
  *  - chưa có revision hiệu lực → theo trạng thái revision mới nhất.
  * "Đang lập revision mới" là chỉ số phụ: có bản hiệu lực và đang xử lý revision mới hơn.
  */
-export async function documentStats(projectId: string, project: { signWaitDays: number | null; approvalWaitDays: number | null }) {
-  const base: Prisma.DocumentWhereInput = { projectId, voidedAt: null };
+export async function documentStats(projectId: string, project: { signWaitDays: number | null; approvalWaitDays: number | null }, f: ReportFilter = {}) {
+  const created = dateRange(f);
+  const base: Prisma.DocumentWhereInput = {
+    projectId,
+    voidedAt: null,
+    ...(f.blockId ? { OR: [{ blockIds: { has: f.blockId } }, { blockIds: { isEmpty: true } }] } : {}),
+    ...(f.workItemId ? { workItemId: f.workItemId } : {}),
+    ...(created ? { createdAt: created } : {}),
+  };
   const [byStatus, approvedA, approvedB, revising, overdue, total] = await Promise.all([
     prisma.document.groupBy({ by: ['latestStatus'], where: { ...base, currentVersionId: null }, _count: true }),
     prisma.document.count({ where: { ...base, currentGroup: 'APPROVED' } }),
@@ -465,7 +474,7 @@ function requireAnyTransitionPermission(req: Request, _res: unknown, next: () =>
 
 const FILE_KIND: Record<DocumentAction, string> ={ SIGN: 'SIGNED', SUBMIT: 'OTHER', APPROVE: 'APPROVED', REJECT: 'COMMENT', VOID: 'OTHER', CORRECT: 'OTHER' };
 
-documentsRouter.post('/document-versions/:vid/transition', requireAnyTransitionPermission, upload.array('files', 10), async (req, res) => {
+documentsRouter.post('/document-versions/:vid/transition', requireAnyTransitionPermission, formOnly, async (req, res) => {
   const vid = param(req, 'vid');
   const ctx = req.ctx!;
   const projectId = ctx.project.id;
@@ -500,7 +509,6 @@ documentsRouter.post('/document-versions/:vid/transition', requireAnyTransitionP
     ...input,
     submittedVersion: input.submittedVersion ?? (action === 'SUBMIT' ? v.revision : undefined),
     approvalGroup,
-    fileCount: files.length,
   });
   if (missing.length) throw blocked('Chưa đủ điều kiện chuyển trạng thái', missing);
 
@@ -725,7 +733,7 @@ const signatureSchema = z.object({
   note: optionalString,
 });
 
-documentsRouter.post('/document-versions/:vid/signatures', requirePerm('DOCUMENT_SIGN'), upload.single('file'), async (req, res) => {
+documentsRouter.post('/document-versions/:vid/signatures', requirePerm('DOCUMENT_SIGN'), formOnly, async (req, res) => {
   const vid = param(req, 'vid');
   const projectId = req.ctx!.project.id;
   const data = signatureSchema.parse(parsePayload(req));

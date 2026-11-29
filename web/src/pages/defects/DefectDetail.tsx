@@ -6,7 +6,6 @@ import { AlertTriangle, ArrowLeft, Ban } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import { useProject } from '../../lib/project';
 import { useToast } from '../../components/Toast';
-import { AttachmentsPanel } from '../../components/Attachments';
 import { Badge, Button, Card, ErrorBox, Field, MissingList, Modal, PageHeader, Spinner, StatusBadge } from '../../components/ui';
 import { DEFECT_SOURCE, DEFECT_STATUS, ROLE_LABELS, SEVERITY_TONE, STAGE, fmtDate, fmtDateTime } from '../../lib/labels';
 import type { Category, DefectItem, Org } from '../../lib/types';
@@ -95,7 +94,6 @@ export function DefectDetailPage() {
               <Info label="Người ghi nhận / ngày" value={`${createdByName ?? '—'} · ${fmtDate(d.detectedAt)}`} />
             </dl>
           </Card>
-          <Card title="Ảnh lỗi"><AttachmentsPanel entityType="defect" entityId={d.id} kinds={['DEFECT']} canUpload={!done && can('DEFECT_CREATE')} /></Card>
           <Card title="Khắc phục">
             <dl className="mb-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
               <Info label="Biện pháp khắc phục" value={d.fixMeasure} />
@@ -103,8 +101,6 @@ export function DefectDetailPage() {
               <Info label="Số lần khắc phục lại" value={String(d.fixCount)} />
               <Info label="Kiểm tra lại gần nhất" value={d.lastRecheckAt ? `${fmtDateTime(d.lastRecheckAt)} — ${d.lastRecheckResult === 'PASS' ? 'Đạt' : 'Không đạt'}` : null} />
             </dl>
-            <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Ảnh sau khắc phục</div>
-            <AttachmentsPanel entityType="defect" entityId={d.id} kinds={['AFTER_FIX']} canUpload={false} />
             {(d.rechecks?.length ?? 0) > 0 && (
               <>
                 <div className="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">Lịch sử kiểm tra lại</div>
@@ -117,12 +113,6 @@ export function DefectDetailPage() {
                     </li>
                   ))}
                 </ul>
-              </>
-            )}
-            {d.source === 'SUPERVISOR' && (
-              <>
-                <div className="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">Biên bản xác nhận của tư vấn (bắt buộc khi đóng)</div>
-                <AttachmentsPanel entityType="defect" entityId={d.id} kinds={['APPROVED']} canUpload={false} />
               </>
             )}
           </Card>
@@ -170,13 +160,11 @@ function ActionModal({ defect: d, action, onClose, onDone }: { defect: DefectIte
   const [fixMeasure, setFixMeasure] = useState(d.fixMeasure ?? '');
   const [recheckResult, setRecheckResult] = useState<'PASS' | 'FAIL' | ''>('');
   const [reason, setReason] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
   const [err, setErr] = useState<ApiError | Error | null>(null);
   const mu = useMutation({
     mutationFn: () => {
       const fd = new FormData();
       fd.append('payload', JSON.stringify({ action, fixMeasure, recheckResult: recheckResult || null, reason, note: reason }));
-      files.forEach((f) => fd.append('files', f));
       return api.upload(`/projects/${projectId}/defects/${d.id}/transition`, fd);
     },
     onSuccess: () => {
@@ -193,7 +181,6 @@ function ActionModal({ defect: d, action, onClose, onDone }: { defect: DefectIte
         {action === 'SUBMIT_FIX' && (
           <>
             <Field label="Biện pháp khắc phục" required><textarea className="input" value={fixMeasure} onChange={(e) => setFixMeasure(e.target.value)} /></Field>
-            <Field label="Ảnh sau khắc phục" required><input type="file" accept="image/*" capture="environment" multiple className="input py-1.5" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} /></Field>
           </>
         )}
         {action === 'RECHECK' && (
@@ -203,11 +190,7 @@ function ActionModal({ defect: d, action, onClose, onDone }: { defect: DefectIte
               <button className={clsx('rounded-md border px-4 py-2 font-medium', recheckResult === 'FAIL' ? 'border-red-600 bg-red-600 text-white' : 'border-slate-300')} onClick={() => setRecheckResult('FAIL')}>Không đạt</button>
             </div>
             <Field label={recheckResult === 'FAIL' ? 'Nội dung chưa đạt' : 'Ghi chú'} required={recheckResult === 'FAIL'}><textarea className="input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-            <Field label="Ảnh kiểm tra lại (nếu có)"><input type="file" accept="image/*" capture="environment" multiple className="input py-1.5" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} /></Field>
           </>
-        )}
-        {action === 'CLOSE' && d.source === 'SUPERVISOR' && (
-          <Field label="Biên bản xác nhận của tư vấn" required><input type="file" accept=".pdf,image/*" multiple className="input py-1.5" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} /></Field>
         )}
         {action === 'VOID' && <Field label="Lý do huỷ" required><textarea className="input" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>}
         {err && (

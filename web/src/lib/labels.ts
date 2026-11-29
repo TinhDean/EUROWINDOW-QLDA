@@ -88,7 +88,7 @@ export const ACTION_LABELS: Record<string, string> = {
   CONFIRM: 'Xác nhận',
   LOGIN: 'Đăng nhập',
   EXPORT: 'Xuất dữ liệu',
-  IMPORT: 'Nhập Excel',
+  IMPORT: 'Thêm vị trí hàng loạt',
   UNDO_IMPORT: 'Hoàn tác nhập',
 };
 
@@ -109,31 +109,12 @@ export const PERMISSION_LABELS: Record<string, string> = {
   DEFECT_RECHECK_CLOSE: 'Kiểm tra lại, đóng lỗi',
   DEFECT_VOID: 'Huỷ lỗi ghi nhầm',
   CONFIG_CATALOG: 'Cấu hình danh mục, checklist',
-  PROJECT_STRUCTURE: 'Cấu trúc dự án, vị trí, nhập Excel',
+  PROJECT_STRUCTURE: 'Cấu trúc dự án, vị trí, thêm hàng loạt',
   PROJECT_SETTINGS: 'Thông tin dự án, thành viên',
   DELETE_UNSIGNED: 'Xoá dữ liệu chưa ký',
   VOID_SIGNED: 'Huỷ dữ liệu đã ký',
   STATUS_CORRECTION: 'Sửa nhầm trạng thái',
   REPORT_VIEW: 'Xem Dashboard, xuất báo cáo',
-  UPLOAD: 'Tải file lên',
-};
-
-export const ATTACHMENT_KINDS: Record<string, string> = {
-  BEFORE: 'Trước thi công',
-  DURING: 'Trong thi công',
-  AFTER: 'Sau thi công',
-  DEFECT: 'Lỗi',
-  AFTER_FIX: 'Sau khắc phục',
-  MINUTES: 'Biên bản',
-  SIGNED: 'Bản đã ký',
-  APPROVED: 'Bản đã duyệt',
-  COMMENT: 'Ý kiến',
-  IMPORT: 'File nhập',
-  PHOTO: 'Ảnh vật tư thực tế',
-  CO: 'CO - Chứng nhận xuất xứ',
-  CQ: 'CQ - Chứng chỉ chất lượng',
-  FIELD_TEST: 'Biên bản thử nghiệm hiện trường',
-  OTHER: 'Khác',
 };
 
 /** Nhãn tổng hợp tiến độ (tính từ ba nhóm trạng thái, không lưu thành trường riêng). */
@@ -148,7 +129,6 @@ export function progressLabel(p: { constructionStatus: string; qualityStatus: st
 export const fmtDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString('vi-VN') : '—');
 export const fmtDateTime = (d?: string | null) =>
   d ? new Date(d).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-export const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 // ───── Hồ sơ (giai đoạn 2) ─────
 export const DOC_STATUS: Record<string, StatusDef> = {
@@ -279,3 +259,20 @@ export const DEFECT_SOURCE: Record<string, StatusDef> = {
 
 /** Tông màu theo mã mức độ lỗi (tên hiển thị lấy từ danh mục). */
 export const SEVERITY_TONE: Record<string, Tone> = { CRITICAL: 'red', MAJOR: 'amber', MINOR: 'slate' };
+
+// ───── Báo cáo (giai đoạn 6) ─────
+/**
+ * Nhóm tiến độ của vị trí. Màu đã chạy bộ kiểm tra màu (an toàn mù màu cho các ô liền kề):
+ * dải xanh một sắc độ cho tiến triển bình thường, màu trạng thái (cam/đỏ/xanh lá) cho vấn đề và hoàn thành,
+ * xám trung tính cho "chưa bắt đầu". Luôn đi kèm nhãn chữ và số — không dựa vào màu.
+ */
+export const PROGRESS: Record<string, { label: string; color: string; tone: Tone }> = {
+  NOT_READY: { label: 'Chưa có mặt bằng', color: '#9aa3ad', tone: 'gray' },
+  BLOCKED: { label: 'Vướng / chờ xử lý mặt bằng', color: '#f18a59', tone: 'amber' },
+  PREPARING: { label: 'Có mặt bằng / đang thi công', color: '#84b9f3', tone: 'blue' },
+  INSTALLED: { label: 'Đã lắp – chờ nghiệm thu', color: '#338ced', tone: 'blue' },
+  FIXING: { label: 'Không đạt / đang khắc phục', color: '#dc3c3d', tone: 'red' },
+  ACCEPTING: { label: 'Đạt nội bộ / đang NT TVGS', color: '#1b64be', tone: 'teal' },
+  COMPLETED: { label: 'Hoàn thành', color: '#0aac23', tone: 'green' },
+};
+export const PROGRESS_ORDER = ['NOT_READY', 'BLOCKED', 'PREPARING', 'INSTALLED', 'FIXING', 'ACCEPTING', 'COMPLETED'];

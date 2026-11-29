@@ -7,6 +7,7 @@ import { logActivity, recordStatusChange } from '../lib/audit.js';
 import { optionalString, pagination, param, q } from '../lib/http.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { buildPositionCode } from '../lib/positionCode.js';
+import { PROGRESS_WHERE, type ProgressKey } from '../lib/progress.js';
 
 export const positionsRouter = Router({ mergeParams: true });
 
@@ -39,7 +40,7 @@ export async function positionsWithData(ids: string[]): Promise<Set<string>> {
   return new Set([...changed.map((c) => c.id), ...attachments.map((a) => a.entityId!), ...history.map((h) => h.entityId)]);
 }
 
-function buildWhere(req: Parameters<Parameters<typeof positionsRouter.get>[1]>[0]): Prisma.ProductPositionWhereInput {
+export function buildWhere(req: Parameters<Parameters<typeof positionsRouter.get>[1]>[0]): Prisma.ProductPositionWhereInput {
   const projectId = req.ctx!.project.id;
   const search = q(req, 'search');
   const workItemId = q(req, 'workItemId');
@@ -58,6 +59,7 @@ function buildWhere(req: Parameters<Parameters<typeof positionsRouter.get>[1]>[0
     ...(s('signStatus') ? { signStatus: s('signStatus') as PositionSignStatus } : {}),
     ...(s('completed') === 'true' ? { constructionStatus: 'INSTALLED', qualityStatus: 'SUPERVISOR_PASSED', signStatus: 'SIGNED_ALL' } : {}),
     ...(s('importId') ? { importId: s('importId') } : {}),
+    ...(s('progress') && s('progress')! in PROGRESS_WHERE ? { AND: [PROGRESS_WHERE[s('progress') as ProgressKey]] } : {}),
     ...(search
       ? {
           OR: [

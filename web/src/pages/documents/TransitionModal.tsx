@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Paperclip, X } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import { useProject } from '../../lib/project';
 import { useAuth } from '../../lib/auth';
@@ -11,11 +10,11 @@ import type { ApprovalCode, DocumentVersion } from '../../lib/types';
 
 export type DocAction = 'SIGN' | 'SUBMIT' | 'APPROVE' | 'REJECT' | 'VOID' | 'CORRECT';
 
-export const ACTION_META: Record<DocAction, { label: string; to?: string; danger?: boolean; fileLabel?: string; fileRequired?: boolean }> = {
-  SIGN: { label: 'Ghi nhận đã ký', to: 'SIGNED', fileLabel: 'Bản scan / PDF đã ký (khuyến nghị)' },
-  SUBMIT: { label: 'Trình duyệt', to: 'SUBMITTED', fileLabel: 'Phiếu trình (transmittal) nếu có' },
-  APPROVE: { label: 'Ghi nhận Đã ký duyệt', to: 'APPROVED', fileLabel: 'File hồ sơ đã duyệt hoặc văn bản phản hồi', fileRequired: true },
-  REJECT: { label: 'Ghi nhận Bị trả về', to: 'REJECTED', fileLabel: 'File ý kiến của bên duyệt' },
+export const ACTION_META: Record<DocAction, { label: string; to?: string; danger?: boolean }> = {
+  SIGN: { label: 'Ghi nhận đã ký', to: 'SIGNED' },
+  SUBMIT: { label: 'Trình duyệt', to: 'SUBMITTED' },
+  APPROVE: { label: 'Ghi nhận Đã ký duyệt', to: 'APPROVED' },
+  REJECT: { label: 'Ghi nhận Bị trả về', to: 'REJECTED' },
   VOID: { label: 'Huỷ revision', to: 'VOIDED', danger: true },
   CORRECT: { label: 'Sửa nhầm trạng thái', danger: true },
 };
@@ -42,7 +41,6 @@ export function TransitionModal({
   const { user } = useAuth();
   const toast = useToast();
   const meta = ACTION_META[action];
-  const [files, setFiles] = useState<File[]>([]);
   const [f, setF] = useState<Record<string, string>>({
     signerName: '',
     signerRole: 'PREPARED',
@@ -73,7 +71,6 @@ export function TransitionModal({
     mutationFn: (confirm: boolean) => {
       const fd = new FormData();
       fd.append('payload', JSON.stringify({ action, ...f, confirm }));
-      files.forEach((file) => fd.append('files', file));
       return api.upload(`/projects/${projectId}/document-versions/${version.id}/transition`, fd);
     },
     onSuccess: () => {
@@ -168,7 +165,7 @@ export function TransitionModal({
             </Field>
             <Field label="Người trả" required><input className="input" value={f.rejectedByName} onChange={set('rejectedByName')} /></Field>
             <Field label="Ngày trả" required><input type="date" className="input" value={f.rejectedAt} onChange={set('rejectedAt')} /></Field>
-            <Field label="Nội dung yêu cầu" hint="Bắt buộc nếu không đính file ý kiến" className="sm:col-span-2">
+            <Field label="Nội dung yêu cầu" required className="sm:col-span-2">
               <textarea className="input" value={f.rejectionNote} onChange={set('rejectionNote')} />
             </Field>
           </div>
@@ -178,29 +175,6 @@ export function TransitionModal({
           <Field label="Lý do" required hint={action === 'CORRECT' ? 'Chỉ dùng khi ghi nhận nhầm. Bước cũ vẫn giữ trong lịch sử.' : 'Revision được giữ lại để truy xuất, không bị xoá.'}>
             <textarea className="input" value={f.reason} onChange={set('reason')} autoFocus />
           </Field>
-        )}
-
-        {meta.fileLabel && (
-          <div>
-            <div className="label">
-              {meta.fileLabel}
-              {meta.fileRequired && <span className="ml-0.5 text-red-600">*</span>}
-            </div>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50">
-              <Paperclip className="h-4 w-4" /> Chọn file (PDF, Word, Excel, ảnh)
-              <input type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,image/*" className="hidden" onChange={(e) => { setFiles((s) => [...s, ...Array.from(e.target.files ?? [])]); e.target.value = ''; }} />
-            </label>
-            {files.length > 0 && (
-              <ul className="mt-2 space-y-1 text-sm">
-                {files.map((file, i) => (
-                  <li key={i} className="flex items-center gap-2">
-                    <span className="truncate">{file.name}</span>
-                    <button className="text-slate-400 hover:text-red-600" onClick={() => setFiles((s) => s.filter((_, j) => j !== i))} aria-label="Bỏ file"><X className="h-3.5 w-3.5" /></button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
         )}
 
         {needConfirm && (

@@ -8,6 +8,7 @@ import { Badge, Button, Card, EmptyState, ErrorBox, PageHeader, Pagination, Spin
 import { APPROVAL_GROUP, DOC_STATUS, fmtDate } from '../../lib/labels';
 import type { BlockNode, Category, DocumentItem } from '../../lib/types';
 import { DocumentFormModal } from './DocumentForm';
+import { ExportButton, SavedFilters } from '../../components/reporting';
 
 const FILTERS = ['search', 'typeId', 'status', 'approvalGroup', 'blockId', 'workItemId', 'overdue', 'effective', 'revising'] as const;
 
@@ -55,7 +56,13 @@ export function DocumentsPage() {
       <PageHeader
         title="Hồ sơ"
         subtitle="Nguồn tài liệu đã duyệt duy nhất cho phân hệ nghiệm thu. Đã ký không đồng nghĩa với đã được phê duyệt. Chưa ký / Đã ký / Trình duyệt / Bị trả về đếm các hồ sơ chưa có bản hiệu lực."
-        actions={can('DOCUMENT_EDIT') && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>Thêm hồ sơ</Button>}
+        actions={
+          <>
+            <SavedFilters page="documents" />
+            <ExportButton path="documents" params={filters} />
+            {can('DOCUMENT_EDIT') && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>Thêm hồ sơ</Button>}
+          </>
+        }
       />
       {s && (
         <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-9">

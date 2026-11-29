@@ -70,7 +70,6 @@ export function ChecklistTemplatesPanel() {
                     <th>Kiểu ghi</th>
                     <th>Yêu cầu / dung sai</th>
                     <th>Nguồn</th>
-                    <th>Ảnh</th>
                     <th>Bắt buộc đạt</th>
                   </tr>
                 </thead>
@@ -92,7 +91,6 @@ export function ChecklistTemplatesPanel() {
                           '—'
                         )}
                       </td>
-                      <td>{i.photoRequired ? 'Bắt buộc' : '—'}</td>
                       <td>{i.mustPass ? 'Có' : 'Không'}</td>
                     </tr>
                   ))}
@@ -265,7 +263,6 @@ function TemplateModal({ template, onClose }: { template: Partial<ChecklistTempl
                   </select>
                 </Field>
                 <Field label="Điều, mục cụ thể" required className="sm:col-span-2"><input className="input" value={it.sourceClause} onChange={(e) => setItem(i, { sourceClause: e.target.value })} placeholder="Ví dụ: Mục 5.2.3" /></Field>
-                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={it.photoRequired} onChange={(e) => setItem(i, { photoRequired: e.target.checked })} /> Bắt buộc chụp ảnh</label>
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={it.mustPass} onChange={(e) => setItem(i, { mustPass: e.target.checked })} /> Bắt buộc đạt để qua công đoạn</label>
               </div>
             </div>

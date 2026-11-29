@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { adminLogin, api, buildImportFile, login } from './helpers.js';
+import { adminLogin, api, importRows, login } from './helpers.js';
 import { buildPositionCode, normalizeFloorCode } from '../src/lib/positionCode.js';
 import { can, DEFAULT_MATRIX } from '../src/lib/permissions.js';
+import { prisma } from '../src/db.js';
 
 let admin: ReturnType<typeof api>;
 let qaqc: ReturnType<typeof api>;
@@ -99,55 +100,68 @@ describe('Phân quyền theo dự án', () => {
   });
 });
 
-describe('Nhập danh sách vị trí từ Excel', () => {
-  let attachmentId: string;
+describe('Nhập danh sách vị trí trực tiếp trên web', () => {
   let importId: string;
+  const preview = (rows: object[]) => qaqc.post(`/api/projects/${demoId}/imports/preview`, { rows });
+  const validCodes = (body: { items: { status: string; code: string }[] }) => body.items.filter((i) => i.status === 'VALID').map((i) => i.code);
+  const rows1 = [
+    { block: '1', floor: '5', area: 'B1', axis: 'A-B', workItem: 'Cửa nhôm kính', product: 'D1', quantity: 3, designSize: '900x2200' },
+    { block: '1', floor: 'T05', area: 'B1', axis: 'A-B', workItem: 'cua nhom kinh', product: 'W3', quantity: 1 },
+    { block: '1', floor: 'T06', area: 'A2', workItem: 'Lan can kính', product: 'LC2', seq: 7 },
+    { block: '1', floor: 'T06', area: 'A2', workItem: 'Hạng mục lạ', product: 'X1' },
+    { block: '', floor: 'T06', area: 'BC', workItem: 'Vách kính', product: 'V1' },
+    { block: '1', floor: 'T06', area: 'A2', workItem: 'Lan can kính', product: 'LC2', seq: 7 },
+  ];
 
-  it('xem trước: phân loại dòng hợp lệ, lỗi, trùng mã', async () => {
-    const file = await buildImportFile([
-      { block: '1', floor: '5', area: 'B1', axis: 'A-B', workItem: 'Cửa nhôm kính', product: 'D1', quantity: 3, designSize: '900x2200' },
-      { block: '1', floor: 'T05', area: 'B1', axis: 'A-B', workItem: 'cua nhom kinh', product: 'W3', quantity: 1 },
-      { block: '1', floor: 'T06', area: 'A2', workItem: 'Lan can kính', product: 'LC2', seq: 7 },
-      { block: '1', floor: 'T06', area: 'A2', workItem: 'Hạng mục lạ', product: 'X1' },
-      { block: '', floor: 'T06', area: 'BC', workItem: 'Vách kính', product: 'V1' },
-      { block: '1', floor: 'T06', area: 'A2', workItem: 'Lan can kính', product: 'LC2', seq: 7 },
-    ]);
-    const res = await qaqc.upload(`/api/projects/${demoId}/imports/preview`).attach('file', file, 'vi-tri-block-A.xlsx');
+  it('xem trước: phân loại dòng hợp lệ, lỗi, trùng mã — chưa ghi gì vào CSDL', async () => {
+    const before = await prisma.productPosition.count({ where: { projectId: demoId } });
+    const res = await preview(rows1);
     expect(res.status).toBe(200);
-    expect(res.body.summary.valid).toBe(5);
-    expect(res.body.summary.error).toBe(2);
-    expect(res.body.summary.duplicate).toBe(1);
-    const codes = res.body.items.filter((i: { status: string }) => i.status === 'VALID').map((i: { code: string }) => i.code);
-    expect(codes).toEqual(['BL1-T05-B1-D1-01', 'BL1-T05-B1-D1-02', 'BL1-T05-B1-D1-03', 'BL1-T05-B1-W3-01', 'BL1-T06-A2-LC2-07']);
-    expect(res.body.summary.newBlocks).toEqual(['1']);
-    attachmentId = res.body.attachmentId;
+    expect(res.body.summary).toMatchObject({ valid: 5, error: 2, duplicate: 1, newBlocks: ['1'] });
+    expect(validCodes(res.body)).toEqual(['BL1-T05-B1-D1-01', 'BL1-T05-B1-D1-02', 'BL1-T05-B1-D1-03', 'BL1-T05-B1-W3-01', 'BL1-T06-A2-LC2-07']);
+    // Lỗi báo đúng số dòng trên bảng nhập
+    expect(res.body.items.filter((i: { status: string }) => i.status === 'ERROR').map((i: { rowNumber: number }) => i.rowNumber)).toEqual([4, 5]);
+    expect(await prisma.productPosition.count({ where: { projectId: demoId } })).toBe(before);
   });
 
-  it('xác nhận: tạo Block/tầng/khu vực còn thiếu và các vị trí', async () => {
-    const res = await qaqc.post(`/api/projects/${demoId}/imports/commit`, { attachmentId });
+  it('một dòng nhiều tầng / nhiều khu vực: "1-3" và "B1,B2" trải thành 6 vị trí', async () => {
+    const res = await preview([{ block: '9', floor: '1-3', area: 'B1, B2', workItem: 'Vách kính', product: 'V9' }]);
+    expect(validCodes(res.body)).toEqual(['BL9-T01-B1-V9-01', 'BL9-T01-B2-V9-01', 'BL9-T02-B1-V9-01', 'BL9-T02-B2-V9-01', 'BL9-T03-B1-V9-01', 'BL9-T03-B2-V9-01']);
+    expect(res.body.totalRows).toBe(1);
+    expect((await preview([{ block: '9', floor: '1-500', area: 'B1', workItem: 'Vách kính', product: 'V9' }])).status).toBe(400);
+  });
+
+  it('xác nhận: tạo Block/tầng/khu vực còn thiếu và các vị trí; bấm xác nhận lần 2 bị chặn', async () => {
+    const codes = validCodes((await preview(rows1)).body);
+    const res = await qaqc.post(`/api/projects/${demoId}/imports/commit`, { rows: rows1, codes });
     expect(res.status).toBe(201);
-    expect(res.body.createdRows).toBe(5);
+    expect(res.body).toMatchObject({ createdRows: 5, fileName: 'Nhập trên web — 6 dòng' });
     importId = res.body.id;
     const tree = await qaqc.get(`/api/projects/${demoId}/tree`);
     const blockA = tree.body.tree.find((b: { code: string }) => b.code === '1');
     expect(blockA.positionCount).toBe(5);
     expect(blockA.floors.map((f: { code: string }) => f.code).sort()).toEqual(['T05', 'T06']);
-    // Không nhập lại được cùng file xem trước
-    expect((await qaqc.post(`/api/projects/${demoId}/imports/commit`, { attachmentId })).status).toBe(404);
+    // Bấm xác nhận lần nữa với cùng bản xem trước: mã đã khác (đã tồn tại) → 409, không tạo trùng
+    expect((await qaqc.post(`/api/projects/${demoId}/imports/commit`, { rows: rows1, codes })).status).toBe(409);
+    expect(await prisma.productPosition.count({ where: { importId } })).toBe(5);
   });
 
   it('nhập lần 2 phát hiện trùng mã với dữ liệu đã có và đánh số tiếp', async () => {
-    const file = await buildImportFile([{ block: '1', floor: 'T05', area: 'B1', workItem: 'Cửa nhôm kính', product: 'D1', quantity: 1 }, { block: '1', floor: 'T05', area: 'B1', workItem: 'Cửa nhôm kính', product: 'D1', code: 'BL1-T05-B1-D1-01' }]);
-    const res = await qaqc.upload(`/api/projects/${demoId}/imports/preview`).attach('file', file, 'lan2.xlsx');
+    const res = await preview([{ block: '1', floor: 'T05', area: 'B1', workItem: 'Cửa nhôm kính', product: 'D1', quantity: 1 }, { block: '1', floor: 'T05', area: 'B1', workItem: 'Cửa nhôm kính', product: 'D1', code: 'BL1-T05-B1-D1-01' }]);
     expect(res.status).toBe(200);
     expect(res.body.items[0].code).toBe('BL1-T05-B1-D1-04');
     expect(res.body.items[1].status).toBe('DUPLICATE');
   });
 
   it('mã sản phẩm đã thuộc hạng mục khác bị báo lỗi', async () => {
-    const file = await buildImportFile([{ block: '1', floor: 'T05', area: 'B1', workItem: 'Vách kính', product: 'D1' }]);
-    const res = await qaqc.upload(`/api/projects/${demoId}/imports/preview`).attach('file', file, 'x.xlsx');
+    const res = await preview([{ block: '1', floor: 'T05', area: 'B1', workItem: 'Vách kính', product: 'D1' }]);
     expect(res.body.items[0].status).toBe('ERROR');
+  });
+
+  it('không nhận file Excel tải lên nữa; Giám sát hiện trường không được nhập', async () => {
+    const r = await qaqc.upload(`/api/projects/${demoId}/imports/preview`).attach('file', Buffer.from('PK'), 'vt.xlsx');
+    expect(r.status).toBe(400);
+    expect((await gs.post(`/api/projects/${demoId}/imports/preview`, { rows: rows1 })).status).toBe(403);
   });
 
   it('lịch sử nhập ghi người nhập và số dòng; nhật ký có bản ghi IMPORT', async () => {
@@ -164,18 +178,14 @@ describe('Nhập danh sách vị trí từ Excel', () => {
     const st = await gs.post(`/api/projects/${demoId}/positions/${pos.id}/status`, { field: 'siteStatus', to: 'READY' });
     expect(st.status).toBe(200);
     expect(st.body.constructionStatus).toBe('SITE_READY');
-    const blockedUndo = await qaqc.post(`/api/projects/${demoId}/imports/${importId}/undo`);
-    expect(blockedUndo.status).toBe(409);
+    expect((await qaqc.post(`/api/projects/${demoId}/imports/${importId}/undo`)).status).toBe(409);
 
     // Lần nhập mới, chưa có dữ liệu → hoàn tác được
-    const file = await buildImportFile([{ block: '2', floor: 'T01', area: 'B3', workItem: 'Vách kính', product: 'V1', quantity: 2 }]);
-    const pv = await qaqc.upload(`/api/projects/${demoId}/imports/preview`).attach('file', file, 'b.xlsx');
-    const cm = await qaqc.post(`/api/projects/${demoId}/imports/commit`, { attachmentId: pv.body.attachmentId });
-    const undo = await qaqc.post(`/api/projects/${demoId}/imports/${cm.body.id}/undo`);
+    const cm = await importRows(qaqc, demoId, [{ block: '2', floor: 'T01', area: 'B3', workItem: 'Vách kính', product: 'V1', quantity: 2 }]);
+    const undo = await qaqc.post(`/api/projects/${demoId}/imports/${cm.id}/undo`);
     expect(undo.status).toBe(200);
     expect(undo.body.removed).toBe(2);
-    const after = await qaqc.get(`/api/projects/${demoId}/positions?importId=${cm.body.id}`);
-    expect(after.body.total).toBe(0);
+    expect((await qaqc.get(`/api/projects/${demoId}/positions?importId=${cm.id}`)).body.total).toBe(0);
   });
 });
 
@@ -218,31 +228,11 @@ describe('Danh mục', () => {
   });
 });
 
-describe('File đính kèm', () => {
-  it('tải lên, tải về có kiểm tra quyền theo dự án', async () => {
-    const positions = await gs.get(`/api/projects/${demoId}/positions`);
-    const pos = positions.body.items[0];
-    const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
-    const up = await gs
-      .upload(`/api/projects/${demoId}/attachments`)
-      .field('entityType', 'position')
-      .field('entityId', pos.id)
-      .field('kind', 'BEFORE')
-      .attach('files', png, { filename: 'ảnh-trước.png', contentType: 'image/png' });
-    expect(up.status).toBe(201);
-    const att = up.body.items[0];
-    expect(att.fileName).toBe('ảnh-trước.png');
-    const dl = await gs.get(`/api/projects/${demoId}/attachments/${att.id}/download`);
-    expect(dl.status).toBe(200);
-    // Admin dự án B tạo, người dùng dự án A truy cập qua dự án B → 404
-    expect((await gs.get(`/api/projects/${otherId}/attachments/${att.id}/download`)).status).toBe(404);
-  });
-  it('từ chối định dạng không cho phép', async () => {
-    const up = await qaqc
-      .upload(`/api/projects/${demoId}/attachments`)
-      .field('entityType', 'project')
-      .field('entityId', demoId)
-      .attach('files', Buffer.from('MZ'), { filename: 'virus.exe', contentType: 'application/octet-stream' });
-    expect(up.status).toBe(400);
+describe('File đính kèm đã gỡ — hồ sơ, ảnh lưu bên ngoài hệ thống', () => {
+  it('không còn API tải lên / tải về file', async () => {
+    const png = Buffer.from('89504e470d0a1a0a', 'hex');
+    const up = await gs.upload(`/api/projects/${demoId}/attachments`).field('entityType', 'project').field('entityId', demoId).attach('files', png, { filename: 'a.png', contentType: 'image/png' });
+    expect(up.status).toBe(404);
+    expect((await gs.get(`/api/projects/${demoId}/attachments`)).status).toBe(404);
   });
 });
