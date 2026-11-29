@@ -13,7 +13,7 @@ export const attachmentsRouter = Router({ mergeParams: true });
 
 const upload = memoryUpload();
 
-export const ATTACHMENT_KINDS = ['BEFORE', 'DURING', 'AFTER', 'DEFECT', 'AFTER_FIX', 'MINUTES', 'SIGNED', 'APPROVED', 'COMMENT', 'IMPORT', 'OTHER'] as const;
+export const ATTACHMENT_KINDS = ['BEFORE', 'DURING', 'AFTER', 'DEFECT', 'AFTER_FIX', 'MINUTES', 'SIGNED', 'APPROVED', 'COMMENT', 'IMPORT', 'PHOTO', 'CO', 'CQ', 'OTHER'] as const;
 
 /** Đối tượng mà file được gắn vào phải thuộc dự án hiện tại. */
 async function assertEntityInProject(projectId: string, entityType: string, entityId: string) {
@@ -21,6 +21,8 @@ async function assertEntityInProject(projectId: string, entityType: string, enti
     position: () => prisma.productPosition.findFirst({ where: { id: entityId, projectId } }),
     project: async () => (entityId === projectId ? { id: projectId } : null),
     document_version: () => prisma.documentVersion.findFirst({ where: { id: entityId, projectId } }),
+    material_inspection: () => prisma.materialInspection.findFirst({ where: { id: entityId, projectId, voidedAt: null } }),
+    material_line: () => prisma.materialInspectionLine.findFirst({ where: { id: entityId, projectId, inspection: { voidedAt: null } } }),
   };
   const finder = finders[entityType];
   if (!finder) throw badRequest(`Loại đối tượng không hỗ trợ: ${entityType}`);
@@ -47,6 +49,8 @@ attachmentsRouter.post('/attachments', requirePerm('UPLOAD'), upload.array('file
   if (workflowKinds.includes(meta.kind)) {
     throw badRequest('Loại file này chỉ được đính kèm khi ghi nhận ký / ký duyệt, không tải lên riêng');
   }
+  if (['CO', 'CQ'].includes(meta.kind) && meta.entityType !== 'material_line') throw badRequest('CO/CQ gắn với lô vật tư cụ thể (dòng vật tư) trên phiếu nghiệm thu');
+  if (meta.entityType === 'material_line' || (meta.entityType === 'material_inspection' && meta.kind !== 'PHOTO')) req.ctx!.require('INSPECTION_CREATE');
   if (meta.entityType === 'document_version') {
     // File của hồ sơ: chỉ người quản lý hồ sơ; không đính thêm vào revision đã thay thế hoặc đã huỷ
     req.ctx!.require('DOCUMENT_EDIT');

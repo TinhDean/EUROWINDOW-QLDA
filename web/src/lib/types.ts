@@ -33,6 +33,8 @@ export interface Project {
   approvalWaitDays?: number | null;
   defectDueDays?: Record<string, number> | null;
   positionCodeRule: string;
+  requiredSignRoles?: Record<string, string[]> | null;
+  lotRequiresSupervisor?: boolean;
   members?: { role: string; isLead: boolean }[];
   _count?: { positions: number; blocks: number };
 }
@@ -258,4 +260,88 @@ export interface NotificationItem {
   readAt?: string | null;
   createdAt: string;
   project?: { code: string } | null;
+}
+
+export interface Disposition {
+  id: string;
+  lineId: string;
+  type: string;
+  quantity: number;
+  status: string;
+  returnDate?: string | null;
+  returnDocNo?: string | null;
+  replacementInspectionId?: string | null;
+  quarantineLocation?: string | null;
+  reason?: string | null;
+  deadline?: string | null;
+  conditions?: string | null;
+  usageScope?: string | null;
+  note?: string | null;
+  proposedById?: string | null;
+  proposedAt: string;
+  confirmedByName?: string | null;
+  confirmedRole?: string | null;
+  confirmedAt?: string | null;
+  attachmentId?: string | null;
+  voidReason?: string | null;
+}
+
+export interface LotUsability {
+  status: 'USABLE' | 'USABLE_CONDITIONAL' | 'NOT_YET' | 'BLOCKED';
+  usableQty: number;
+  conditionalQty: number;
+  quarantinedQty: number;
+  reasons: string[];
+}
+
+export interface MaterialLine {
+  id: string;
+  sortOrder: number;
+  materialTypeId?: string | null;
+  materialType?: { id: string; name: string } | null;
+  materialName: string;
+  materialCode?: string | null;
+  specification?: string | null;
+  unitId?: string | null;
+  unit?: { id: string; name: string } | null;
+  deliveredQty: number;
+  passedQty: number;
+  failedQty: number;
+  lotNo?: string | null;
+  result: string;
+  resultNote?: string | null;
+  confirmedAt?: string | null;
+  dispositions?: Disposition[];
+  usability?: LotUsability;
+}
+
+export interface MaterialInspection {
+  id: string;
+  code: string;
+  minutesNo?: string | null;
+  inspectionDate: string;
+  blockId?: string | null;
+  block?: { id: string; code: string; name: string } | null;
+  supplierId?: string | null;
+  supplier?: { id: string; name: string } | null;
+  deliveryNoteNo?: string | null;
+  inspectorId?: string | null;
+  inspector?: { id: string; fullName: string } | null;
+  supplierRep?: string | null;
+  supervisorRep?: string | null;
+  note?: string | null;
+  inspectionStatus: string;
+  concludedAt?: string | null;
+  conclusionNote?: string | null;
+  signStatus: string;
+  minutesCreatedAt?: string | null;
+  approvalStatus: string;
+  submittedAt?: string | null;
+  supervisorResultAt?: string | null;
+  supervisorResultBy?: string | null;
+  supervisorNote?: string | null;
+  voidedAt?: string | null;
+  voidReason?: string | null;
+  createdById?: string | null;
+  lines: MaterialLine[];
 }

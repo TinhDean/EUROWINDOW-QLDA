@@ -94,6 +94,10 @@ async function main() {
   const investor = await org('Chủ đầu tư mẫu', 'INVESTOR');
   const gc = await org('Tổng thầu mẫu', 'GENERAL_CONTRACTOR');
   const tvgs = await org('Tư vấn giám sát mẫu', 'SUPERVISOR');
+  // Nhà cung cấp mẫu (tên giả định)
+  for (const name of ['Công ty Nhôm định hình Mẫu', 'Công ty Kính an toàn Mẫu', 'Công ty Phụ kiện cửa Mẫu', 'Công ty Keo & Gioăng Mẫu']) {
+    await prisma.organization.upsert({ where: { name_type: { name, type: 'SUPPLIER' } }, update: {}, create: { name, type: 'SUPPLIER' } });
+  }
 
   const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? 'Admin@123';
   const demoPassword = process.env.SEED_DEMO_PASSWORD ?? 'Demo@1234';

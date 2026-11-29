@@ -113,10 +113,11 @@ model Organization {
 
   users                     User[]
   documentScopes            DocumentScope[]
-  investorProjects          Project[]       @relation("ProjectInvestor")
-  generalContractorProjects Project[]       @relation("ProjectGeneralContractor")
-  facadeContractorProjects  Project[]       @relation("ProjectFacadeContractor")
-  supervisorProjects        Project[]       @relation("ProjectSupervisor")
+  materialInspections       MaterialInspection[]
+  investorProjects          Project[]            @relation("ProjectInvestor")
+  generalContractorProjects Project[]            @relation("ProjectGeneralContractor")
+  facadeContractorProjects  Project[]            @relation("ProjectFacadeContractor")
+  supervisorProjects        Project[]            @relation("ProjectSupervisor")
 
   @@unique([name, type])
 }
@@ -135,56 +136,62 @@ model User {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
-  memberships    ProjectMember[]
-  ownedDocuments Document[]
-  notifications  Notification[]
+  memberships        ProjectMember[]
+  ownedDocuments     Document[]
+  notifications      Notification[]
+  inspectedMaterials MaterialInspection[] @relation("MaterialInspector")
 }
 
 model Project {
-  id                  String        @id @default(uuid())
-  code                String        @unique
-  name                String
-  investorId          String?
-  investor            Organization? @relation("ProjectInvestor", fields: [investorId], references: [id])
-  generalContractorId String?
-  generalContractor   Organization? @relation("ProjectGeneralContractor", fields: [generalContractorId], references: [id])
-  facadeContractorId  String?
-  facadeContractor    Organization? @relation("ProjectFacadeContractor", fields: [facadeContractorId], references: [id])
-  supervisorId        String?
-  supervisor          Organization? @relation("ProjectSupervisor", fields: [supervisorId], references: [id])
-  startDate           DateTime?
-  endDate             DateTime?
-  status              ProjectStatus @default(ACTIVE)
+  id                    String        @id @default(uuid())
+  code                  String        @unique
+  name                  String
+  investorId            String?
+  investor              Organization? @relation("ProjectInvestor", fields: [investorId], references: [id])
+  generalContractorId   String?
+  generalContractor     Organization? @relation("ProjectGeneralContractor", fields: [generalContractorId], references: [id])
+  facadeContractorId    String?
+  facadeContractor      Organization? @relation("ProjectFacadeContractor", fields: [facadeContractorId], references: [id])
+  supervisorId          String?
+  supervisor            Organization? @relation("ProjectSupervisor", fields: [supervisorId], references: [id])
+  startDate             DateTime?
+  endDate               DateTime?
+  status                ProjectStatus @default(ACTIVE)
   // Tiêu chuẩn / chỉ dẫn kỹ thuật áp dụng (văn bản; liên kết tới hồ sơ ở giai đoạn 2)
-  standards           String?
+  standards             String?
   // Ngưỡng cảnh báo — do quản trị dự án nhập, hệ thống không đặt mặc định kỹ thuật
-  signWaitDays        Int?
-  approvalWaitDays    Int?
+  signWaitDays          Int?
+  approvalWaitDays      Int?
   // { "<mã mức độ lỗi>": số ngày }
-  defectDueDays       Json?
+  defectDueDays         Json?
   // Quy tắc đặt mã vị trí, ví dụ "{block}-{floor}-{area}-{product}-{seq:2}"
-  positionCodeRule    String        @default("BL{block}-{floor}-{area}-{product}-{seq:2}")
-  createdAt           DateTime      @default(now())
-  createdById         String?
-  updatedAt           DateTime      @updatedAt
-  updatedById         String?
-  voidedAt            DateTime?
-  voidReason          String?
+  positionCodeRule      String        @default("BL{block}-{floor}-{area}-{product}-{seq:2}")
+  // Vai trò ký bắt buộc theo loại biên bản: { "material_inspection": ["PREPARED","SUPPLIER_REP","SUPERVISOR"] }
+  requiredSignRoles     Json?
+  // Lô vật tư chỉ được dùng khi tư vấn đã xác nhận đạt (ngoài kiểm tra Đạt + biên bản ký đủ)
+  lotRequiresSupervisor Boolean       @default(false)
+  createdAt             DateTime      @default(now())
+  createdById           String?
+  updatedAt             DateTime      @updatedAt
+  updatedById           String?
+  voidedAt              DateTime?
+  voidReason            String?
 
-  members          ProjectMember[]
-  blocks           Block[]
-  floors           Floor[]
-  areas            Area[]
-  productTypes     ProductType[]
-  positions        ProductPosition[]
-  imports          PositionImport[]
-  attachments      Attachment[]
-  activityLogs     ActivityLog[]
-  approvalCodes    ApprovalCode[]
-  documents        Document[]
-  documentVersions DocumentVersion[]
-  signatures       Signature[]
-  notifications    Notification[]
+  members             ProjectMember[]
+  blocks              Block[]
+  floors              Floor[]
+  areas               Area[]
+  productTypes        ProductType[]
+  positions           ProductPosition[]
+  imports             PositionImport[]
+  attachments         Attachment[]
+  activityLogs        ActivityLog[]
+  approvalCodes       ApprovalCode[]
+  documents           Document[]
+  documentVersions    DocumentVersion[]
+  signatures          Signature[]
+  notifications       Notification[]
+  materialInspections MaterialInspection[]
 }
 
 model ProjectMember {
@@ -220,9 +227,10 @@ model Block {
   updatedAt   DateTime @updatedAt
   updatedById String?
 
-  floors    Floor[]
-  areas     Area[]
-  positions ProductPosition[]
+  floors              Floor[]
+  areas               Area[]
+  positions           ProductPosition[]
+  materialInspections MaterialInspection[]
 
   @@unique([projectId, code])
 }
@@ -287,9 +295,11 @@ model Category {
   updatedById String?
 
   productTypes           ProductType[]
-  documentsByType        Document[]      @relation("DocumentType")
-  documentsByWorkItem    Document[]      @relation("DocumentWorkItem")
+  documentsByType        Document[]               @relation("DocumentType")
+  documentsByWorkItem    Document[]               @relation("DocumentWorkItem")
   documentScopesMaterial DocumentScope[]
+  linesByMaterialType    MaterialInspectionLine[] @relation("LineMaterialType")
+  linesByUnit            MaterialInspectionLine[] @relation("LineUnit")
 
   @@unique([type, code])
 }
@@ -652,4 +662,169 @@ model Notification {
   createdAt  DateTime  @default(now())
 
   @@index([userId, readAt])
+}
+
+// ───────────────────────── Giai đoạn 3: Nghiệm thu vật liệu đầu vào ─────────────────────────
+
+// Trạng thái kiểm tra (mục 5.4) — chỉ người kiểm tra xác nhận, hệ thống không tự kết luận
+enum MaterialInspectionStatus {
+  NOT_INSPECTED // Chưa kiểm tra
+  INSPECTING // Đang kiểm tra
+  PASSED // Đạt
+  FAILED // Không đạt
+  PARTIAL // Đạt một phần
+  AWAITING_DOCS // Chờ bổ sung hồ sơ
+  PENDING_ACTION // Chờ xử lý
+}
+
+// Trạng thái ký biên bản
+enum MinutesSignStatus {
+  NOT_CREATED // Chưa lập
+  CREATED_UNSIGNED // Đã lập chưa ký
+  PARTIALLY_SIGNED // Đã ký một phần
+  SIGNED_ALL // Đã ký đủ
+}
+
+// Trạng thái duyệt của tư vấn
+enum SupervisorApprovalStatus {
+  NOT_SUBMITTED // Chưa trình
+  SUBMITTED // Đã trình tư vấn
+  ACCEPTED // Tư vấn xác nhận đạt
+  REJECTED // Tư vấn không chấp nhận
+}
+
+// Kết quả từng dòng vật tư
+enum MaterialLineResult {
+  NOT_INSPECTED // Chưa kiểm tra
+  PASSED // Đạt
+  FAILED // Không đạt (có thể một phần số lượng vẫn đạt)
+  AWAITING_DOCS // Chờ bổ sung hồ sơ
+  PENDING_ACTION // Chờ xử lý
+}
+
+// Hướng xử lý phần không đạt (mục 5.5)
+enum DispositionType {
+  RETURN // Trả hàng
+  EXCHANGE // Đổi hàng
+  QUARANTINE // Cách ly
+  CONDITIONAL // Chấp nhận có điều kiện
+}
+
+enum DispositionStatus {
+  PROPOSED // Đề xuất, chờ người có thẩm quyền xác nhận
+  CONFIRMED // Đã xác nhận
+  VOIDED // Đã huỷ
+}
+
+model MaterialInspection {
+  id             String        @id @default(uuid())
+  projectId      String
+  project        Project       @relation(fields: [projectId], references: [id])
+  code           String // Mã phiếu, ví dụ VL-0001
+  minutesNo      String? // Số biên bản
+  inspectionDate DateTime
+  blockId        String?
+  block          Block?        @relation(fields: [blockId], references: [id])
+  supplierId     String?
+  supplier       Organization? @relation(fields: [supplierId], references: [id])
+  deliveryNoteNo String? // Số phiếu giao hàng
+  inspectorId    String? // Người kiểm tra (QA/QC)
+  inspector      User?         @relation("MaterialInspector", fields: [inspectorId], references: [id])
+  supplierRep    String? // Đại diện nhà cung cấp
+  supervisorRep  String? // Tư vấn giám sát tham gia
+  note           String?
+
+  inspectionStatus   MaterialInspectionStatus @default(NOT_INSPECTED)
+  concludedAt        DateTime?
+  concludedById      String?
+  conclusionNote     String?
+  signStatus         MinutesSignStatus        @default(NOT_CREATED)
+  minutesCreatedAt   DateTime?
+  approvalStatus     SupervisorApprovalStatus @default(NOT_SUBMITTED)
+  submittedAt        DateTime?
+  supervisorResultAt DateTime?
+  supervisorResultBy String?
+  supervisorNote     String?
+
+  createdAt   DateTime  @default(now())
+  createdById String?
+  updatedAt   DateTime  @updatedAt
+  updatedById String?
+  voidedAt    DateTime?
+  voidReason  String?
+
+  lines MaterialInspectionLine[]
+
+  @@unique([projectId, code])
+  @@index([projectId, inspectionStatus])
+  @@index([projectId, inspectionDate])
+}
+
+model MaterialInspectionLine {
+  id             String             @id @default(uuid())
+  projectId      String
+  inspectionId   String
+  inspection     MaterialInspection @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  sortOrder      Int                @default(0)
+  materialTypeId String?
+  materialType   Category?          @relation("LineMaterialType", fields: [materialTypeId], references: [id])
+  materialName   String
+  materialCode   String?
+  specification  String? // Quy cách: kích thước, màu sắc, chủng loại
+  unitId         String?
+  unit           Category?          @relation("LineUnit", fields: [unitId], references: [id])
+  deliveredQty   Float
+  passedQty      Float              @default(0)
+  failedQty      Float              @default(0)
+  lotNo          String? // Lô sản xuất (giai đoạn này ghi trên phiếu)
+  result         MaterialLineResult @default(NOT_INSPECTED)
+  resultNote     String?
+  confirmedById  String? // Người kiểm tra xác nhận kết quả dòng
+  confirmedAt    DateTime?
+  createdAt      DateTime           @default(now())
+  createdById    String?
+  updatedAt      DateTime           @updatedAt
+  updatedById    String?
+
+  dispositions Disposition[]
+
+  @@index([inspectionId])
+  @@index([projectId, lotNo])
+  @@index([projectId, materialCode])
+}
+
+model Disposition {
+  id                      String                 @id @default(uuid())
+  projectId               String
+  lineId                  String
+  line                    MaterialInspectionLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  type                    DispositionType
+  quantity                Float
+  status                  DispositionStatus      @default(PROPOSED)
+  // Trả hàng
+  returnDate              DateTime?
+  returnDocNo             String?
+  // Đổi hàng: phiếu nghiệm thu của hàng thay thế
+  replacementInspectionId String?
+  // Cách ly
+  quarantineLocation      String?
+  reason                  String?
+  deadline                DateTime?
+  // Chấp nhận có điều kiện
+  conditions              String?
+  usageScope              String?
+  note                    String?
+
+  proposedById    String?
+  proposedAt      DateTime  @default(now())
+  confirmedById   String?
+  confirmedByName String?
+  confirmedRole   String?
+  confirmedAt     DateTime?
+  attachmentId    String? // Văn bản chấp thuận / chứng từ
+  voidedAt        DateTime?
+  voidReason      String?
+
+  @@index([lineId])
+  @@index([projectId, type, status])
 }

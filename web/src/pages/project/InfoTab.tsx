@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { useProject } from '../../lib/project';
 import { useToast } from '../../components/Toast';
 import { Button, Card, Field, StatusBadge } from '../../components/ui';
-import { PROJECT_STATUS, fmtDate } from '../../lib/labels';
+import { PROJECT_STATUS, SIGN_ROLE_LABELS, fmtDate } from '../../lib/labels';
 import type { Category, Org, Project } from '../../lib/types';
 import { ApprovalCodesCard } from './ApprovalCodesCard';
 
@@ -32,6 +32,8 @@ export function InfoTab() {
         <Row label="Ngày kết thúc" value={fmtDate(p.endDate)} />
         <Row label="Trạng thái" value={<StatusBadge map={PROJECT_STATUS} value={p.status} />} />
         <Row label="Quy tắc đặt mã vị trí" value={<code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{p.positionCodeRule}</code>} />
+        <Row label="Vai trò ký bắt buộc (biên bản vật liệu)" value={(p.requiredSignRoles?.material_inspection ?? ['PREPARED', 'SUPPLIER_REP', 'SUPERVISOR']).map((r) => SIGN_ROLE_LABELS[r] ?? r).join(', ')} />
+        <Row label="Lô vật tư cần tư vấn xác nhận" value={p.lotRequiresSupervisor ? 'Có' : 'Không'} />
         <Row label="Ngưỡng cảnh báo chờ ký" value={p.signWaitDays ? `${p.signWaitDays} ngày` : 'Chưa cấu hình'} />
         <Row label="Ngưỡng cảnh báo chờ duyệt" value={p.approvalWaitDays ? `${p.approvalWaitDays} ngày` : 'Chưa cấu hình'} />
         <Row
@@ -78,6 +80,8 @@ export function ProjectForm({ project, projectId, onDone }: { project?: Project;
     approvalWaitDays: project?.approvalWaitDays?.toString() ?? '',
     positionCodeRule: project?.positionCodeRule ?? 'BL{block}-{floor}-{area}-{product}-{seq:2}',
   });
+  const [signRoles, setSignRoles] = useState<string[]>(project?.requiredSignRoles?.material_inspection ?? ['PREPARED', 'SUPPLIER_REP', 'SUPERVISOR']);
+  const [lotRequiresSupervisor, setLotRequiresSupervisor] = useState(project?.lotRequiresSupervisor ?? false);
   const [due, setDue] = useState<Record<string, string>>({});
   useEffect(() => {
     if (project?.defectDueDays) setDue(Object.fromEntries(Object.entries(project.defectDueDays).map(([k, v]) => [k, String(v)])));
@@ -90,6 +94,8 @@ export function ProjectForm({ project, projectId, onDone }: { project?: Project;
         ...f,
         signWaitDays: f.signWaitDays ? Number(f.signWaitDays) : null,
         approvalWaitDays: f.approvalWaitDays ? Number(f.approvalWaitDays) : null,
+        requiredSignRoles: { ...(project?.requiredSignRoles ?? {}), material_inspection: signRoles },
+        lotRequiresSupervisor,
         defectDueDays: Object.fromEntries(Object.entries(due).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])),
       };
       return project ? api.put<Project>(`/projects/${projectId}`, body) : api.post<Project>('/projects', body);
@@ -172,6 +178,21 @@ export function ProjectForm({ project, projectId, onDone }: { project?: Project;
               </Field>
             ))}
           </div>
+        </div>
+        <div>
+          <div className="label">Vai trò ký bắt buộc — biên bản nghiệm thu vật liệu (đủ các vai trò này mới là "Đã ký đủ")</div>
+          <div className="flex flex-wrap gap-2">
+            {Object.entries(SIGN_ROLE_LABELS).map(([k, v]) => (
+              <label key={k} className="flex items-center gap-1.5 rounded border border-slate-200 px-2 py-1 text-sm">
+                <input type="checkbox" checked={signRoles.includes(k)} onChange={() => setSignRoles((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]))} />
+                {v}
+              </label>
+            ))}
+          </div>
+          <label className="mt-2 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={lotRequiresSupervisor} onChange={(e) => setLotRequiresSupervisor(e.target.checked)} />
+            Lô vật tư chỉ được dùng khi tư vấn giám sát đã xác nhận đạt
+          </label>
         </div>
         <Field label="Tiêu chuẩn, chỉ dẫn kỹ thuật áp dụng" hint="Liên kết tới hồ sơ đã duyệt sẽ có ở giai đoạn 2">
           <textarea className="input min-h-[80px]" value={f.standards} onChange={set('standards')} />

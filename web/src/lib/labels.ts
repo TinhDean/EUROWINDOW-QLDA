@@ -128,6 +128,9 @@ export const ATTACHMENT_KINDS: Record<string, string> = {
   APPROVED: 'Bản đã duyệt',
   COMMENT: 'Ý kiến',
   IMPORT: 'File nhập',
+  PHOTO: 'Ảnh vật tư thực tế',
+  CO: 'CO - Chứng nhận xuất xứ',
+  CQ: 'CQ - Chứng chỉ chất lượng',
   OTHER: 'Khác',
 };
 
@@ -177,3 +180,58 @@ export const SIGN_METHOD: Record<string, string> = {
   WET_SCAN: 'Ký tay trên bản scan',
   IN_SYSTEM: 'Xác nhận trong hệ thống',
 };
+
+// ───── Nghiệm thu vật liệu (giai đoạn 3) ─────
+export const MAT_INSPECTION_STATUS: Record<string, StatusDef> = {
+  NOT_INSPECTED: { label: 'Chưa kiểm tra', tone: 'gray' },
+  INSPECTING: { label: 'Đang kiểm tra', tone: 'blue' },
+  PASSED: { label: 'Đạt', tone: 'green' },
+  FAILED: { label: 'Không đạt', tone: 'red' },
+  PARTIAL: { label: 'Đạt một phần', tone: 'amber' },
+  AWAITING_DOCS: { label: 'Chờ bổ sung hồ sơ', tone: 'violet' },
+  PENDING_ACTION: { label: 'Chờ xử lý', tone: 'amber' },
+};
+
+export const MINUTES_SIGN_STATUS: Record<string, StatusDef> = {
+  NOT_CREATED: { label: 'Chưa lập', tone: 'gray' },
+  CREATED_UNSIGNED: { label: 'Đã lập chưa ký', tone: 'amber' },
+  PARTIALLY_SIGNED: { label: 'Đã ký một phần', tone: 'blue' },
+  SIGNED_ALL: { label: 'Đã ký đủ', tone: 'green' },
+};
+
+export const SUPERVISOR_STATUS: Record<string, StatusDef> = {
+  NOT_SUBMITTED: { label: 'Chưa trình', tone: 'gray' },
+  SUBMITTED: { label: 'Đã trình tư vấn', tone: 'blue' },
+  ACCEPTED: { label: 'Tư vấn xác nhận đạt', tone: 'green' },
+  REJECTED: { label: 'Tư vấn không chấp nhận', tone: 'red' },
+};
+
+export const LINE_RESULT: Record<string, StatusDef> = {
+  NOT_INSPECTED: { label: 'Chưa kiểm tra', tone: 'gray' },
+  PASSED: { label: 'Đạt', tone: 'green' },
+  FAILED: { label: 'Không đạt', tone: 'red' },
+  AWAITING_DOCS: { label: 'Chờ bổ sung hồ sơ', tone: 'violet' },
+  PENDING_ACTION: { label: 'Chờ xử lý', tone: 'amber' },
+};
+
+export const DISPOSITION_TYPE: Record<string, StatusDef & { confirmer: string }> = {
+  RETURN: { label: 'Trả hàng', tone: 'slate', confirmer: 'Chỉ huy trưởng / Giám đốc dự án' },
+  EXCHANGE: { label: 'Đổi hàng', tone: 'blue', confirmer: 'Chỉ huy trưởng / Giám đốc dự án' },
+  QUARANTINE: { label: 'Cách ly', tone: 'red', confirmer: 'Bộ phận hồ sơ / Giám đốc dự án' },
+  CONDITIONAL: { label: 'Chấp nhận có điều kiện', tone: 'amber', confirmer: 'Giám đốc dự án (kèm văn bản chấp thuận của tư vấn)' },
+};
+
+export const DISPOSITION_STATUS: Record<string, StatusDef> = {
+  PROPOSED: { label: 'Chờ xác nhận', tone: 'amber' },
+  CONFIRMED: { label: 'Đã xác nhận', tone: 'green' },
+  VOIDED: { label: 'Đã huỷ', tone: 'gray' },
+};
+
+export const LOT_USABILITY: Record<string, StatusDef> = {
+  USABLE: { label: 'Được phép sử dụng', tone: 'green' },
+  USABLE_CONDITIONAL: { label: 'Được dùng có điều kiện', tone: 'amber' },
+  NOT_YET: { label: 'Chưa được dùng', tone: 'gray' },
+  BLOCKED: { label: 'Không được dùng', tone: 'red' },
+};
+
+export const fmtQty = (n?: number | null) => (n == null ? '—' : n.toLocaleString('vi-VN', { maximumFractionDigits: 3 }));

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { ProjectRole, ProjectStatus, type Prisma } from '@prisma/client';
+import { Prisma, ProjectRole, ProjectStatus } from '@prisma/client';
 import { prisma } from '../db.js';
 import { projectContext, requirePerm, requireSystemAdmin } from '../middleware/auth.js';
 import { logActivity } from '../lib/audit.js';
@@ -10,6 +10,7 @@ import { ACTIONS, DEFAULT_MATRIX, ROLE_LABELS, effectivePermissions } from '../l
 import { validateRule } from '../lib/positionCode.js';
 import { ensureApprovalCodes } from '../lib/documents.js';
 import { documentStats } from './documents.js';
+import { materialStats } from './materials.js';
 
 export const projectsRouter = Router();
 
@@ -54,6 +55,9 @@ const projectSchema = z.object({
   approvalWaitDays: z.number().int().min(1).nullable().optional(),
   defectDueDays: z.record(z.string(), z.number().int().min(0)).nullable().optional(),
   positionCodeRule: z.string().trim().min(1).optional(),
+  // Vai trò ký bắt buộc theo loại biên bản, ví dụ { material_inspection: ['PREPARED','SUPPLIER_REP','SUPERVISOR'] }
+  requiredSignRoles: z.record(z.string(), z.array(z.string()).min(1, 'Chọn ít nhất một vai trò ký')).nullable().optional(),
+  lotRequiresSupervisor: z.boolean().optional(),
 });
 
 function checkProject(data: z.infer<typeof projectSchema> | Partial<z.infer<typeof projectSchema>>) {
@@ -71,6 +75,7 @@ projectsRouter.post('/', requireSystemAdmin, async (req, res) => {
     data: {
       ...data,
       defectDueDays: data.defectDueDays ?? undefined,
+      requiredSignRoles: data.requiredSignRoles ?? undefined,
       createdById: req.user!.id,
       updatedById: req.user!.id,
     },
@@ -102,7 +107,12 @@ p.put('/', requirePerm('PROJECT_SETTINGS'), async (req, res) => {
   const before = req.ctx!.project;
   const project = await prisma.project.update({
     where: { id: before.id },
-    data: { ...data, defectDueDays: data.defectDueDays === null ? undefined : data.defectDueDays, updatedById: req.user!.id },
+    data: {
+      ...data,
+      defectDueDays: data.defectDueDays === null ? undefined : data.defectDueDays,
+      requiredSignRoles: data.requiredSignRoles === null ? Prisma.DbNull : data.requiredSignRoles,
+      updatedById: req.user!.id,
+    },
     include: projectInclude,
   });
   await logActivity(req, { action: 'UPDATE', entityType: 'project', entityId: project.id, summary: `Cập nhật dự án ${project.code}`, before, after: data });
@@ -131,9 +141,10 @@ p.get('/stats', async (req, res) => {
   const toMap = <K extends string>(rows: { _count: number }[], key: K) =>
     Object.fromEntries(rows.map((r) => [(r as unknown as Record<K, string>)[key], r._count]));
   const blockRows = await prisma.block.findMany({ where: { projectId }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, name: true } });
-  const documents = await documentStats(projectId, req.ctx!.project);
+  const [documents, materials] = await Promise.all([documentStats(projectId, req.ctx!.project), materialStats(projectId)]);
   res.json({
     documents,
+    materials,
     total,
     areas,
     blocks,

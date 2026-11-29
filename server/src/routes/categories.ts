@@ -24,7 +24,9 @@ export async function categoryUsage(cat: Category): Promise<number> {
     case 'DOCUMENT_TYPE':
       return prisma.document.count({ where: { typeId: cat.id } });
     case 'MATERIAL_TYPE':
-      return prisma.documentScope.count({ where: { materialTypeId: cat.id } });
+      return (await prisma.documentScope.count({ where: { materialTypeId: cat.id } })) + (await prisma.materialInspectionLine.count({ where: { materialTypeId: cat.id } }));
+    case 'UNIT':
+      return prisma.materialInspectionLine.count({ where: { unitId: cat.id } });
     default:
       // Các phân hệ sau (hồ sơ, vật tư, lỗi...) bổ sung kiểm tra tại đây
       return 0;

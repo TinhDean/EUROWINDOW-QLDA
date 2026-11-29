@@ -6,6 +6,8 @@ import { useProject } from '../lib/project';
 import { CONSTRUCTION_STATUS, QUALITY_STATUS, SITE_STATUS } from '../lib/labels';
 import { Card, EmptyState, ErrorBox, PageHeader, Spinner, StatCard, toneDot } from '../components/ui';
 import type { BlockNode } from '../lib/types';
+import type { MaterialStats } from './materials/MaterialInspectionsPage';
+import { fmtQty } from '../lib/labels';
 
 interface Stats {
   total: number;
@@ -18,6 +20,7 @@ interface Stats {
   quality: Record<string, number>;
   sign: Record<string, number>;
   byBlock: { id: string; code: string; name: string; construction: Record<string, number> }[];
+  materials: MaterialStats;
   documents: { total: number; byStatus: Record<string, number>; approvedA: number; approvedB: number; revising: number; overdue: number };
 }
 
@@ -67,6 +70,26 @@ export function DashboardPage() {
           </div>
         </section>
       )}
+      {s && (
+        <section className="mb-5">
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Nghiệm thu vật liệu</h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
+            <StatCard label="Tổng số phiếu" value={s.materials.total} tone="slate" to="/inspections/materials" />
+            <StatCard label="Đang chờ nghiệm thu" value={s.materials.waiting} tone="blue" to="/inspections/materials?inspectionStatus=NOT_INSPECTED,INSPECTING" />
+            <StatCard label="Phiếu đạt" value={s.materials.byStatus.PASSED ?? 0} tone="green" to="/inspections/materials?inspectionStatus=PASSED" />
+            <StatCard label="Đạt một phần" value={s.materials.byStatus.PARTIAL ?? 0} tone="amber" to="/inspections/materials?inspectionStatus=PARTIAL" />
+            <StatCard label="Phiếu không đạt" value={s.materials.byStatus.FAILED ?? 0} tone="red" to="/inspections/materials?inspectionStatus=FAILED" />
+            <StatCard label="Chờ bổ sung hồ sơ" value={s.materials.byStatus.AWAITING_DOCS ?? 0} tone="violet" to="/inspections/materials?inspectionStatus=AWAITING_DOCS" />
+            <StatCard label="Lô đang cách ly" value={s.materials.quarantinedLots} tone="red" to="/inspections/materials?quarantined=true" />
+            <StatCard
+              label="SL không đạt theo hướng xử lý"
+              value={fmtQty(s.materials.failedQty)}
+              tone="amber"
+              hint={`Trả ${fmtQty(s.materials.byDisposition.RETURN ?? 0)} · Đổi ${fmtQty(s.materials.byDisposition.EXCHANGE ?? 0)} · Cách ly ${fmtQty(s.materials.byDisposition.QUARANTINE ?? 0)} · Có ĐK ${fmtQty(s.materials.byDisposition.CONDITIONAL ?? 0)} · Chưa xử lý ${fmtQty(s.materials.byDisposition.NONE ?? 0)}`}
+            />
+          </div>
+        </section>
+      )}
       {s && s.total === 0 && (
         <Card>
           <EmptyState
@@ -98,7 +121,7 @@ export function DashboardPage() {
             </Card>
             <Card title="Trạng thái chất lượng">
               <Distribution values={s.quality} map={QUALITY_STATUS} total={s.total} />
-              <p className="mt-3 text-xs text-slate-500">Số liệu vật liệu và lỗi được bổ sung khi triển khai giai đoạn 3–5.</p>
+              <p className="mt-3 text-xs text-slate-500">Số liệu lỗi được bổ sung khi triển khai giai đoạn 5.</p>
             </Card>
           </div>
           <Card title="Trạng thái mặt bằng">

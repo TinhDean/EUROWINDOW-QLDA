@@ -13,6 +13,9 @@ import { UsersPage } from './pages/Users';
 import { SettingsPage } from './pages/Settings';
 import { DocumentsPage } from './pages/documents/DocumentsPage';
 import { DocumentDetailPage } from './pages/documents/DocumentDetail';
+import { MaterialInspectionsPage } from './pages/materials/MaterialInspectionsPage';
+import { MaterialInspectionDetailPage } from './pages/materials/MaterialInspectionDetail';
+import { MaterialMinutesPrintPage } from './pages/materials/MaterialMinutesPrint';
 import type { ReactNode } from 'react';
 
 /** Trang cần có dự án đang chọn. */
@@ -37,12 +40,14 @@ export function App() {
   }
   return (
     <Routes>
+      <Route path="inspections/materials/:id/print" element={<NeedProject><MaterialMinutesPrintPage /></NeedProject>} />
       <Route element={<Layout />}>
         <Route index element={<NeedProject><DashboardPage /></NeedProject>} />
         <Route path="documents" element={<NeedProject><DocumentsPage /></NeedProject>} />
         <Route path="documents/:id" element={<NeedProject><DocumentDetailPage /></NeedProject>} />
         <Route path="inspections" element={<Navigate to="/inspections/materials" replace />} />
-        <Route path="inspections/materials" element={<PlaceholderPage title="Nghiệm thu vật liệu đầu vào" phase={3} description="Phiếu nhiều dòng vật tư, ba trạng thái tách biệt, số lượng đạt/không đạt, mã lô, hướng xử lý có người xác nhận." />} />
+        <Route path="inspections/materials" element={<NeedProject><MaterialInspectionsPage /></NeedProject>} />
+        <Route path="inspections/materials/:id" element={<NeedProject><MaterialInspectionDetailPage /></NeedProject>} />
         <Route path="inspections/installation" element={<PlaceholderPage title="Nghiệm thu lắp đặt" phase={4} description="Checklist mẫu có nguồn, phiếu theo công đoạn, giá trị đo, lần kiểm tra, ba nhóm trạng thái vị trí." />} />
         <Route path="defects" element={<PlaceholderPage title="Quản lý lỗi" phase={5} description="Lỗi theo vị trí và lần kiểm tra, mức độ, hạn khắc phục, kiểm tra lại, chặn trình tư vấn." />} />
         <Route path="reports" element={<PlaceholderPage title="Báo cáo" phase={6} description="Biểu đồ, ma trận Block × tầng, xuất Excel/PDF, in biên bản và danh sách lỗi." />} />
