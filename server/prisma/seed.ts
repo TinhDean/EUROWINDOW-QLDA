@@ -6,6 +6,7 @@
 import { PrismaClient, type CategoryType, type ProjectRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { applySampleProgress } from './sample-progress.js';
+import { applySampleChecklists } from './sample-checklists.js';
 
 const prisma = new PrismaClient();
 
@@ -26,6 +27,7 @@ const CATEGORIES: Record<CategoryType, { code: string; name: string; groupName?:
     { code: 'CQ', name: 'Chứng chỉ chất lượng (CQ)' },
     { code: 'CO', name: 'Chứng nhận xuất xứ (CO)' },
     { code: 'SPEC', name: 'Tài liệu kỹ thuật, chỉ dẫn kỹ thuật' },
+    { code: 'STD', name: 'Tiêu chuẩn áp dụng' },
     { code: 'MSUB', name: 'Hồ sơ trình duyệt vật liệu' },
     { code: 'SAMPLE', name: 'Hồ sơ phê duyệt mẫu' },
     { code: 'OTHER', name: 'Các tài liệu QA/QC khác' },
@@ -223,6 +225,8 @@ async function main() {
   }
   const progressed = await applySampleProgress(prisma);
   if (progressed) console.log(`Đã gán tiến độ mẫu cho ${progressed} vị trí`);
+  const checklists = await applySampleChecklists(prisma);
+  if (checklists) console.log(`Đã tạo ${checklists} checklist mẫu cho dự án A`);
   console.log('Seed xong. Admin: admin@eurowindow.local /', adminPassword, '— người dùng mẫu: mật khẩu', demoPassword);
 }
 

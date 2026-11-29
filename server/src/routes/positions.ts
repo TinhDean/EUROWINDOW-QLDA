@@ -225,6 +225,9 @@ positionsRouter.post('/positions/:id/status', requirePerm('SITE_STATUS_UPDATE'),
   if (!before) throw notFound();
   const from = before[body.field];
   if (from === body.to) throw badRequest('Trạng thái không thay đổi');
+  if (before.qualityStatus !== 'NOT_INSPECTED') {
+    throw badRequest('Vị trí đã vào nghiệm thu chất lượng — không đổi trạng thái mặt bằng / thi công (dùng sửa nhầm nếu ghi nhận sai)');
+  }
   if (body.field === 'constructionStatus' && ['IN_PROGRESS', 'INSTALLED'].includes(body.to) && before.siteStatus !== 'QUALIFIED') {
     throw badRequest('Vị trí chưa Đạt điều kiện thi công (trạng thái mặt bằng)');
   }

@@ -114,10 +114,11 @@ model Organization {
   users                     User[]
   documentScopes            DocumentScope[]
   materialInspections       MaterialInspection[]
-  investorProjects          Project[]            @relation("ProjectInvestor")
-  generalContractorProjects Project[]            @relation("ProjectGeneralContractor")
-  facadeContractorProjects  Project[]            @relation("ProjectFacadeContractor")
-  supervisorProjects        Project[]            @relation("ProjectSupervisor")
+  installationInspections   InstallationInspection[]
+  investorProjects          Project[]                @relation("ProjectInvestor")
+  generalContractorProjects Project[]                @relation("ProjectGeneralContractor")
+  facadeContractorProjects  Project[]                @relation("ProjectFacadeContractor")
+  supervisorProjects        Project[]                @relation("ProjectSupervisor")
 
   @@unique([name, type])
 }
@@ -136,10 +137,11 @@ model User {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
-  memberships        ProjectMember[]
-  ownedDocuments     Document[]
-  notifications      Notification[]
-  inspectedMaterials MaterialInspection[] @relation("MaterialInspector")
+  memberships             ProjectMember[]
+  ownedDocuments          Document[]
+  notifications           Notification[]
+  inspectedMaterials      MaterialInspection[]     @relation("MaterialInspector")
+  installationInspections InstallationInspection[] @relation("InstallationInspector")
 }
 
 model Project {
@@ -170,6 +172,8 @@ model Project {
   requiredSignRoles     Json?
   // Lô vật tư chỉ được dùng khi tư vấn đã xác nhận đạt (ngoài kiểm tra Đạt + biên bản ký đủ)
   lotRequiresSupervisor Boolean       @default(false)
+  // Hạng mục bắt buộc có biên bản thử nghiệm hiện trường trước khi trình tư vấn (mã hạng mục, ví dụ ["VACH"])
+  fieldTestWorkItems    String[]      @default([])
   createdAt             DateTime      @default(now())
   createdById           String?
   updatedAt             DateTime      @updatedAt
@@ -177,21 +181,23 @@ model Project {
   voidedAt              DateTime?
   voidReason            String?
 
-  members             ProjectMember[]
-  blocks              Block[]
-  floors              Floor[]
-  areas               Area[]
-  productTypes        ProductType[]
-  positions           ProductPosition[]
-  imports             PositionImport[]
-  attachments         Attachment[]
-  activityLogs        ActivityLog[]
-  approvalCodes       ApprovalCode[]
-  documents           Document[]
-  documentVersions    DocumentVersion[]
-  signatures          Signature[]
-  notifications       Notification[]
-  materialInspections MaterialInspection[]
+  members                 ProjectMember[]
+  blocks                  Block[]
+  floors                  Floor[]
+  areas                   Area[]
+  productTypes            ProductType[]
+  positions               ProductPosition[]
+  imports                 PositionImport[]
+  attachments             Attachment[]
+  activityLogs            ActivityLog[]
+  approvalCodes           ApprovalCode[]
+  documents               Document[]
+  documentVersions        DocumentVersion[]
+  signatures              Signature[]
+  notifications           Notification[]
+  materialInspections     MaterialInspection[]
+  checklistTemplates      ChecklistTemplate[]
+  installationInspections InstallationInspection[]
 }
 
 model ProjectMember {
@@ -294,12 +300,15 @@ model Category {
   updatedAt   DateTime     @updatedAt
   updatedById String?
 
-  productTypes           ProductType[]
-  documentsByType        Document[]               @relation("DocumentType")
-  documentsByWorkItem    Document[]               @relation("DocumentWorkItem")
-  documentScopesMaterial DocumentScope[]
-  linesByMaterialType    MaterialInspectionLine[] @relation("LineMaterialType")
-  linesByUnit            MaterialInspectionLine[] @relation("LineUnit")
+  productTypes            ProductType[]
+  documentsByType         Document[]               @relation("DocumentType")
+  documentsByWorkItem     Document[]               @relation("DocumentWorkItem")
+  documentScopesMaterial  DocumentScope[]
+  linesByMaterialType     MaterialInspectionLine[] @relation("LineMaterialType")
+  linesByUnit             MaterialInspectionLine[] @relation("LineUnit")
+  checklistTemplates      ChecklistTemplate[]      @relation("TemplateWorkItem")
+  installationInspections InstallationInspection[] @relation("InspectionWorkItem")
+  installationsByWorkType InstallationInspection[] @relation("InspectionWorkType")
 
   @@unique([type, code])
 }
@@ -359,6 +368,8 @@ model ProductPosition {
   updatedById String?
   voidedAt    DateTime?
   voidReason  String?
+
+  rounds InspectionRound[]
 
   @@unique([projectId, code])
   @@index([projectId, blockId, floorId])
@@ -827,4 +838,173 @@ model Disposition {
 
   @@index([lineId])
   @@index([projectId, type, status])
+}
+
+// ───────────────────────── Giai đoạn 4: Nghiệm thu lắp đặt ─────────────────────────
+
+// 5 công đoạn của mỗi vị trí (mục 6.2)
+enum InstallationStage {
+  SITE_CHECK // Kiểm tra mặt bằng trước thi công
+  FRAME // Kiểm tra lắp đặt khung
+  FINISH // Kiểm tra công đoạn hoàn thiện
+  INTERNAL // Nghiệm thu nội bộ
+  SUPERVISOR // Nghiệm thu tư vấn giám sát
+}
+
+// Kiểu ghi kết quả của tiêu chí (mục 6.3)
+enum ChecklistResultType {
+  PASS_FAIL // Đạt / Không đạt
+  MEASURE // Giá trị đo
+  BOTH // Cả hai
+}
+
+enum RoundResult {
+  PENDING // Đang kiểm tra
+  PASS // Đạt
+  FAIL // Không đạt
+}
+
+// Loại lần kiểm tra: QA/QC kiểm tra (CHECK) hoặc kết quả của tư vấn (SUPERVISOR)
+enum RoundKind {
+  CHECK
+  SUPERVISOR
+}
+
+// Checklist mẫu theo cặp hạng mục × công đoạn, có phiên bản.
+// Sửa mẫu đã dùng → tạo phiên bản mới; phiếu đã lập giữ nguyên phiên bản cũ.
+model ChecklistTemplate {
+  id          String            @id @default(uuid())
+  projectId   String
+  project     Project           @relation(fields: [projectId], references: [id])
+  workItemId  String
+  workItem    Category          @relation("TemplateWorkItem", fields: [workItemId], references: [id])
+  stage       InstallationStage
+  version     Int               @default(1)
+  name        String
+  active      Boolean           @default(true)
+  note        String?
+  createdAt   DateTime          @default(now())
+  createdById String?
+  updatedAt   DateTime          @updatedAt
+  updatedById String?
+
+  items       ChecklistTemplateItem[]
+  inspections InstallationInspection[]
+
+  @@unique([projectId, workItemId, stage, version])
+  @@index([projectId, stage])
+}
+
+// Tiêu chí — hệ thống không có sẵn dung sai; nguồn tiêu chí (hồ sơ đã duyệt + điều mục) là bắt buộc.
+model ChecklistTemplateItem {
+  id              String              @id @default(uuid())
+  templateId      String
+  template        ChecklistTemplate   @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  sortOrder       Int                 @default(0)
+  name            String
+  resultType      ChecklistResultType @default(PASS_FAIL)
+  unit            String?
+  requiredValue   Float? // Giá trị yêu cầu — nhập từ tài liệu dự án
+  toleranceMinus  Float? // Dung sai âm (≥ 0)
+  tolerancePlus   Float? // Dung sai dương (≥ 0)
+  valueNote       String? // Ví dụ "theo kích thước thiết kế của vị trí"
+  sourceVersionId String // Revision hồ sơ đã ký duyệt làm nguồn (bản vẽ, chỉ dẫn kỹ thuật, biện pháp, tiêu chuẩn)
+  sourceClause    String // Điều, mục cụ thể
+  photoRequired   Boolean             @default(false)
+  mustPass        Boolean             @default(true) // Bắt buộc đạt để qua công đoạn
+
+  results InspectionItem[]
+
+  @@index([templateId])
+}
+
+// Phiếu nghiệm thu lắp đặt: một công đoạn, một hoặc nhiều vị trí (nghiệm thu theo đợt).
+model InstallationInspection {
+  id               String             @id @default(uuid())
+  projectId        String
+  project          Project            @relation(fields: [projectId], references: [id])
+  code             String // LD-0001
+  minutesNo        String?
+  stage            InstallationStage
+  workItemId       String
+  workItem         Category           @relation("InspectionWorkItem", fields: [workItemId], references: [id])
+  workTypeId       String?
+  workType         Category?          @relation("InspectionWorkType", fields: [workTypeId], references: [id])
+  templateId       String?
+  template         ChecklistTemplate? @relation(fields: [templateId], references: [id])
+  teamId           String?
+  team             Organization?      @relation(fields: [teamId], references: [id])
+  inspectorId      String?
+  inspector        User?              @relation("InstallationInspector", fields: [inspectorId], references: [id])
+  constructionDate DateTime?
+  inspectionDate   DateTime
+  // Bản vẽ / biện pháp đã ký duyệt — ghim revision (đồng thời ghi DocumentReference)
+  drawingVersionId String?
+  methodVersionId  String?
+  note             String?
+  signStatus       MinutesSignStatus  @default(NOT_CREATED)
+  minutesCreatedAt DateTime?
+  // Nghiệm thu tư vấn: ngày trình
+  submittedAt      DateTime?
+
+  createdAt   DateTime  @default(now())
+  createdById String?
+  updatedAt   DateTime  @updatedAt
+  updatedById String?
+  voidedAt    DateTime?
+  voidReason  String?
+
+  rounds InspectionRound[]
+
+  @@unique([projectId, code])
+  @@index([projectId, stage])
+}
+
+// Mỗi lần kiểm tra một vị trí là một bản ghi riêng — không ghi đè lần trước (mục 6.4).
+model InspectionRound {
+  id              String                 @id @default(uuid())
+  projectId       String
+  inspectionId    String
+  inspection      InstallationInspection @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  positionId      String
+  position        ProductPosition        @relation(fields: [positionId], references: [id])
+  roundNo         Int // Lần 1, 2, 3...
+  kind            RoundKind              @default(CHECK)
+  prevRoundId     String? // Lần kiểm tra trước (kiểm tra lại sau khắc phục)
+  inspectedAt     DateTime               @default(now())
+  inspectorId     String?
+  result          RoundResult            @default(PENDING)
+  concludedById   String?
+  concludedByName String?
+  concludedAt     DateTime?
+  note            String?
+  // Báo đã khắc phục (trước khi kiểm tra lại)
+  fixNote         String?
+  fixReportedAt   DateTime?
+  fixReportedById String?
+  createdAt       DateTime               @default(now())
+  createdById     String?
+  updatedAt       DateTime               @updatedAt
+
+  items InspectionItem[]
+
+  @@unique([inspectionId, positionId, roundNo])
+  @@index([positionId])
+  @@index([projectId, result])
+}
+
+// Kết quả từng tiêu chí trong một lần kiểm tra.
+model InspectionItem {
+  id             String                @id @default(uuid())
+  roundId        String
+  round          InspectionRound       @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  templateItemId String
+  templateItem   ChecklistTemplateItem @relation(fields: [templateItemId], references: [id])
+  measuredValue  Float?
+  passed         Boolean? // Người kiểm tra xác nhận (hệ thống chỉ gợi ý theo dung sai)
+  note           String?
+  updatedById    String?
+  updatedAt      DateTime              @updatedAt
+
+  @@unique([roundId, templateItemId])
 }

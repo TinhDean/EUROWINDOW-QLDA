@@ -18,6 +18,7 @@ import { categoriesRouter } from './routes/categories.js';
 import { documentsRouter } from './routes/documents.js';
 import { notificationsRouter } from './routes/notifications.js';
 import { materialsRouter } from './routes/materials.js';
+import { installationsRouter } from './routes/installations.js';
 
 // Các phân hệ theo dự án: /api/projects/:projectId/... (gắn một lần khi nạp module)
 projectScopedRouter.use(structureRouter);
@@ -26,6 +27,7 @@ projectScopedRouter.use(importsRouter);
 projectScopedRouter.use(attachmentsRouter);
 projectScopedRouter.use(documentsRouter);
 projectScopedRouter.use(materialsRouter);
+projectScopedRouter.use(installationsRouter);
 
 export function createApp() {
   const app = express();

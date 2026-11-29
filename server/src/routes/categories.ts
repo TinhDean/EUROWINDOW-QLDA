@@ -20,7 +20,13 @@ async function requireCatalogPermission(req: Request) {
 export async function categoryUsage(cat: Category): Promise<number> {
   switch (cat.type) {
     case 'WORK_ITEM':
-      return (await prisma.productType.count({ where: { workItemId: cat.id } })) + (await prisma.document.count({ where: { workItemId: cat.id } }));
+      return (
+        (await prisma.productType.count({ where: { workItemId: cat.id } })) +
+        (await prisma.document.count({ where: { workItemId: cat.id } })) +
+        (await prisma.checklistTemplate.count({ where: { workItemId: cat.id } }))
+      );
+    case 'WORK_TYPE':
+      return prisma.installationInspection.count({ where: { workTypeId: cat.id } });
     case 'DOCUMENT_TYPE':
       return prisma.document.count({ where: { typeId: cat.id } });
     case 'MATERIAL_TYPE':

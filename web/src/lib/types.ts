@@ -35,6 +35,7 @@ export interface Project {
   positionCodeRule: string;
   requiredSignRoles?: Record<string, string[]> | null;
   lotRequiresSupervisor?: boolean;
+  fieldTestWorkItems?: string[];
   members?: { role: string; isLead: boolean }[];
   _count?: { positions: number; blocks: number };
 }
@@ -344,4 +345,98 @@ export interface MaterialInspection {
   voidReason?: string | null;
   createdById?: string | null;
   lines: MaterialLine[];
+}
+
+export interface SourceVersion {
+  id: string;
+  revision: string;
+  status: string;
+  approvalGroup?: string | null;
+  approvalCode?: string | null;
+  approvalComments?: string | null;
+  document: { id: string; code: string; name: string };
+}
+
+export interface ChecklistItemTemplate {
+  id: string;
+  sortOrder: number;
+  name: string;
+  resultType: 'PASS_FAIL' | 'MEASURE' | 'BOTH';
+  unit?: string | null;
+  requiredValue?: number | null;
+  toleranceMinus?: number | null;
+  tolerancePlus?: number | null;
+  valueNote?: string | null;
+  sourceVersionId: string;
+  sourceClause: string;
+  photoRequired: boolean;
+  mustPass: boolean;
+  source?: SourceVersion | null;
+}
+
+export interface ChecklistTemplate {
+  id: string;
+  workItemId: string;
+  workItem?: { id: string; code: string; name: string };
+  stage: string;
+  version: number;
+  name: string;
+  active: boolean;
+  note?: string | null;
+  items: ChecklistItemTemplate[];
+  _count?: { inspections: number };
+}
+
+export interface RoundItem {
+  id: string;
+  templateItemId: string;
+  measuredValue: number | null;
+  passed: boolean | null;
+  note: string | null;
+  photoCount: number;
+  suggestion: boolean | null;
+}
+
+export interface InspectionRound {
+  id: string;
+  inspectionId: string;
+  positionId: string;
+  roundNo: number;
+  kind: 'CHECK' | 'SUPERVISOR';
+  prevRoundId?: string | null;
+  result: 'PENDING' | 'PASS' | 'FAIL';
+  concludedByName?: string | null;
+  concludedAt?: string | null;
+  note?: string | null;
+  fixNote?: string | null;
+  fixReportedAt?: string | null;
+  afterFixPhotos: number;
+  photos: number;
+  createdAt: string;
+  items: RoundItem[];
+  position: Position & { productType: { code: string; workItem: { code: string; name: string } } };
+}
+
+export interface InstallationInspection {
+  id: string;
+  code: string;
+  minutesNo?: string | null;
+  stage: string;
+  workItemId: string;
+  workItem: { id: string; code: string; name: string };
+  workType?: { id: string; name: string } | null;
+  team?: { id: string; name: string } | null;
+  inspector?: { id: string; fullName: string } | null;
+  template?: (ChecklistTemplate & { items: ChecklistItemTemplate[] }) | null;
+  constructionDate?: string | null;
+  inspectionDate: string;
+  drawingVersionId?: string | null;
+  methodVersionId?: string | null;
+  note?: string | null;
+  signStatus: string;
+  submittedAt?: string | null;
+  voidedAt?: string | null;
+  voidReason?: string | null;
+  createdById?: string | null;
+  rounds: InspectionRound[];
 }

@@ -131,6 +131,7 @@ export const ATTACHMENT_KINDS: Record<string, string> = {
   PHOTO: 'Ảnh vật tư thực tế',
   CO: 'CO - Chứng nhận xuất xứ',
   CQ: 'CQ - Chứng chỉ chất lượng',
+  FIELD_TEST: 'Biên bản thử nghiệm hiện trường',
   OTHER: 'Khác',
 };
 
@@ -235,3 +236,24 @@ export const LOT_USABILITY: Record<string, StatusDef> = {
 };
 
 export const fmtQty = (n?: number | null) => (n == null ? '—' : n.toLocaleString('vi-VN', { maximumFractionDigits: 3 }));
+
+// ───── Nghiệm thu lắp đặt (giai đoạn 4) ─────
+export const STAGE: Record<string, StatusDef & { short: string }> = {
+  SITE_CHECK: { label: 'Kiểm tra mặt bằng', short: 'Mặt bằng', tone: 'slate' },
+  FRAME: { label: 'Lắp đặt khung', short: 'Khung', tone: 'blue' },
+  FINISH: { label: 'Hoàn thiện', short: 'Hoàn thiện', tone: 'teal' },
+  INTERNAL: { label: 'Nghiệm thu nội bộ', short: 'NT nội bộ', tone: 'violet' },
+  SUPERVISOR: { label: 'Nghiệm thu tư vấn giám sát', short: 'NT TVGS', tone: 'green' },
+};
+
+export const ROUND_RESULT: Record<string, StatusDef> = {
+  PENDING: { label: 'Đang kiểm tra', tone: 'blue' },
+  PASS: { label: 'Đạt', tone: 'green' },
+  FAIL: { label: 'Không đạt', tone: 'red' },
+};
+
+export const RESULT_TYPE: Record<string, string> = {
+  PASS_FAIL: 'Đạt / Không đạt',
+  MEASURE: 'Giá trị đo',
+  BOTH: 'Giá trị đo + Đạt/Không đạt',
+};

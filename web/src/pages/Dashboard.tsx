@@ -7,6 +7,7 @@ import { CONSTRUCTION_STATUS, QUALITY_STATUS, SITE_STATUS } from '../lib/labels'
 import { Card, EmptyState, ErrorBox, PageHeader, Spinner, StatCard, toneDot } from '../components/ui';
 import type { BlockNode } from '../lib/types';
 import type { MaterialStats } from './materials/MaterialInspectionsPage';
+import type { InstallationStats } from './installation/InstallationInspectionsPage';
 import { fmtQty } from '../lib/labels';
 
 interface Stats {
@@ -21,6 +22,7 @@ interface Stats {
   sign: Record<string, number>;
   byBlock: { id: string; code: string; name: string; construction: Record<string, number> }[];
   materials: MaterialStats;
+  installation: InstallationStats;
   documents: { total: number; byStatus: Record<string, number>; approvedA: number; approvedB: number; revising: number; overdue: number };
 }
 
@@ -112,6 +114,15 @@ export function DashboardPage() {
               <StatCard label="Đã nghiệm thu nội bộ" value={s.quality.INTERNAL_PASSED ?? 0} tone="teal" to={link({ qualityStatus: 'INTERNAL_PASSED' })} />
               <StatCard label="Đã nghiệm thu TVGS" value={s.quality.SUPERVISOR_PASSED ?? 0} tone="green" to={link({ qualityStatus: 'SUPERVISOR_PASSED' })} />
               <StatCard label="Hoàn thành" value={s.completed} tone="green" hint="Lắp đặt + TVGS đạt + ký đủ" to={link({ completed: 'true' })} />
+              <StatCard label="Không đạt – cần khắc phục" value={s.quality.FAILED_NEEDS_FIX ?? 0} tone="red" to={link({ qualityStatus: 'FAILED_NEEDS_FIX' })} />
+              <StatCard label="Đã trình TVGS (chờ kết quả)" value={s.quality.SUBMITTED_TO_SUPERVISOR ?? 0} tone="blue" to={link({ qualityStatus: 'SUBMITTED_TO_SUPERVISOR' })} />
+              <StatCard
+                label="Tỷ lệ đạt lần đầu"
+                value={s.installation.firstPass.rate == null ? '—' : `${s.installation.firstPass.rate}%`}
+                tone="teal"
+                hint={`Nghiệm thu nội bộ: ${s.installation.firstPass.pass}/${s.installation.firstPass.total}`}
+                to="/inspections/installation?stage=INTERNAL"
+              />
             </div>
           </section>
 

@@ -4,8 +4,8 @@
  * Quy luật (giống thực tế công trường, luôn hợp lệ giữa ba nhóm trạng thái):
  *  - Tầng thấp làm trước, tầng cao chưa có mặt bằng; Block 2 chậm hơn Block 1.
  *  - Cửa đi D1 và cửa sổ S1 (cái thứ 1) đi trước; cửa sổ thứ 2, vách kính VK1, lan can LC1 đi sau.
- *  - Xen các trường hợp: bị vướng/cấn, chờ xử lý mặt bằng, không đạt – cần khắc phục,
- *    đã khắc phục – chờ kiểm tra lại, tư vấn yêu cầu khắc phục, đạt TVGS nhưng chưa ký đủ.
+ *  - Xen các trường hợp: bị vướng/cấn, chờ xử lý mặt bằng.
+ *  - Chỉ gán mặt bằng và thi công (tối đa "Đã lắp đặt"); chất lượng và biên bản chỉ có khi lập phiếu nghiệm thu thật.
  *  - Mỗi bước ghi lịch sử (ApprovalHistory) với ghi chú "Dữ liệu mẫu".
  *
  * Chỉ áp dụng cho vị trí còn ở trạng thái ban đầu và chưa có lịch sử → không ghi đè dữ liệu người dùng.
@@ -29,6 +29,9 @@ type Stage =
   | 'SUPERVISOR_FIX'
   | 'SUPERVISOR_PASSED'
   | 'COMPLETED';
+
+/** Các giai đoạn chất lượng — không giả lập, vì phải có phiếu nghiệm thu thật đi kèm. */
+const QUALITY_STAGES: Stage[] = ['AWAIT_INTERNAL', 'FAILED', 'FIXED', 'INTERNAL_PASSED', 'SUBMITTED', 'SUPERVISOR_FIX', 'SUPERVISOR_PASSED', 'COMPLETED'];
 
 /** Đường đi chính theo mức tiến độ 0..9. */
 const MAIN_PATH: Stage[] = ['NO_SITE', 'SITE_READY', 'QUALIFIED', 'IN_PROGRESS', 'INSTALLED', 'AWAIT_INTERNAL', 'INTERNAL_PASSED', 'SUBMITTED', 'SUPERVISOR_PASSED', 'COMPLETED'];
@@ -161,7 +164,9 @@ export async function applySampleProgress(prisma: PrismaClient) {
     for (const p of positions) {
       if (withHistory.has(p.id)) continue;
       const floorIdx = p.floor.sortOrder - 1;
-      const stage = stageFor(projectCode, p.block.code, floorIdx, p.area.code, p.productType.code, p.seq ?? 1, p.code);
+      // Trạng thái chất lượng / biên bản chỉ sinh ra từ phiếu nghiệm thu thật (giai đoạn 4) — mẫu dừng ở "Đã lắp đặt"
+      const rawStage = stageFor(projectCode, p.block.code, floorIdx, p.area.code, p.productType.code, p.seq ?? 1, p.code);
+      const stage: Stage = QUALITY_STAGES.includes(rawStage) ? 'INSTALLED' : rawStage;
       const h = hash(p.code);
       const note =
         stage === 'OBSTRUCTED' || stage === 'SITE_PENDING'

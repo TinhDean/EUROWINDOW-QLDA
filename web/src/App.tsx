@@ -16,6 +16,8 @@ import { DocumentDetailPage } from './pages/documents/DocumentDetail';
 import { MaterialInspectionsPage } from './pages/materials/MaterialInspectionsPage';
 import { MaterialInspectionDetailPage } from './pages/materials/MaterialInspectionDetail';
 import { MaterialMinutesPrintPage } from './pages/materials/MaterialMinutesPrint';
+import { InstallationInspectionsPage } from './pages/installation/InstallationInspectionsPage';
+import { InstallationInspectionDetailPage } from './pages/installation/InstallationInspectionDetail';
 import type { ReactNode } from 'react';
 
 /** Trang cần có dự án đang chọn. */
@@ -48,7 +50,8 @@ export function App() {
         <Route path="inspections" element={<Navigate to="/inspections/materials" replace />} />
         <Route path="inspections/materials" element={<NeedProject><MaterialInspectionsPage /></NeedProject>} />
         <Route path="inspections/materials/:id" element={<NeedProject><MaterialInspectionDetailPage /></NeedProject>} />
-        <Route path="inspections/installation" element={<PlaceholderPage title="Nghiệm thu lắp đặt" phase={4} description="Checklist mẫu có nguồn, phiếu theo công đoạn, giá trị đo, lần kiểm tra, ba nhóm trạng thái vị trí." />} />
+        <Route path="inspections/installation" element={<NeedProject><InstallationInspectionsPage /></NeedProject>} />
+        <Route path="inspections/installation/:id" element={<NeedProject><InstallationInspectionDetailPage /></NeedProject>} />
         <Route path="defects" element={<PlaceholderPage title="Quản lý lỗi" phase={5} description="Lỗi theo vị trí và lần kiểm tra, mức độ, hạn khắc phục, kiểm tra lại, chặn trình tư vấn." />} />
         <Route path="reports" element={<PlaceholderPage title="Báo cáo" phase={6} description="Biểu đồ, ma trận Block × tầng, xuất Excel/PDF, in biên bản và danh sách lỗi." />} />
         <Route path="project" element={<NeedProject><ProjectPage /></NeedProject>} />

@@ -2,12 +2,12 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { useProject } from '../../lib/project';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmDialog, ErrorBox, Field, Modal, PageHeader, Spinner, StatusBadge } from '../../components/ui';
 import { AttachmentsPanel } from '../../components/Attachments';
-import { CONSTRUCTION_STATUS, QUALITY_STATUS, ROLE_LABELS, SIGN_STATUS, SITE_STATUS, fmtDateTime, progressLabel, type StatusDef } from '../../lib/labels';
+import { CONSTRUCTION_STATUS, QUALITY_STATUS, ROLE_LABELS, ROUND_RESULT, SIGN_STATUS, SITE_STATUS, STAGE, fmtDateTime, progressLabel, type StatusDef } from '../../lib/labels';
 import type { HistoryItem, Position } from '../../lib/types';
 
 const FIELD_LABEL: Record<string, string> = {
@@ -16,6 +16,8 @@ const FIELD_LABEL: Record<string, string> = {
   qualityStatus: 'Chất lượng',
   signStatus: 'Biên bản',
 };
+
+export { RoundsTimeline };
 const FIELD_MAP: Record<string, Record<string, StatusDef>> = {
   siteStatus: SITE_STATUS,
   constructionStatus: CONSTRUCTION_STATUS,
@@ -52,6 +54,14 @@ export function PositionDetailPage() {
       invalidate();
     },
     onError: toast.error,
+  });
+  const qualityM = useMutation({
+    mutationFn: (body: { action: string; reason?: string }) => api.post(`/projects/${projectId}/positions/${id}/quality`, body),
+    onSuccess: () => {
+      toast.success('Đã cập nhật trạng thái chất lượng');
+      invalidate();
+    },
+    onError: (e) => toast.error(e instanceof ApiError && e.missing?.length ? `${e.message}: ${e.missing.map((m) => m.message).join('; ')}` : e),
   });
   const deleteM = useMutation({
     mutationFn: () => api.del(`/projects/${projectId}/positions/${id}`),
@@ -111,8 +121,24 @@ export function PositionDetailPage() {
                 value={p.constructionStatus}
                 onChange={canStatus ? (to) => setChange({ field: 'constructionStatus', to, note: '' }) : undefined}
               />
-              <StatusBlock title="Trạng thái chất lượng" map={QUALITY_STATUS} value={p.qualityStatus} note="Cập nhật qua phiếu nghiệm thu lắp đặt (giai đoạn 4)" />
-              <StatusBlock title="Trạng thái ký biên bản" map={SIGN_STATUS} value={p.signStatus} note="Cập nhật qua bản ghi chữ ký (giai đoạn 4)" />
+              <div className="rounded-md border border-slate-200 p-3">
+                <div className="mb-2 text-xs font-medium text-slate-500">Trạng thái chất lượng</div>
+                <StatusBadge map={QUALITY_STATUS} value={p.qualityStatus} />
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {p.qualityStatus === 'NOT_INSPECTED' && can('CHECKLIST_FILL') && (
+                    <Button size="sm" disabled={p.constructionStatus !== 'INSTALLED'} title={p.constructionStatus !== 'INSTALLED' ? 'Cần thi công Đã lắp đặt' : undefined} onClick={() => qualityM.mutate({ action: 'REQUEST_INTERNAL' })}>
+                      Yêu cầu nghiệm thu nội bộ
+                    </Button>
+                  )}
+                  {p.qualityStatus !== 'NOT_INSPECTED' && can('STATUS_CORRECTION') && (
+                    <Button size="sm" variant="ghost" onClick={() => { const reason = window.prompt('Lý do sửa nhầm (quay về trạng thái chất lượng trước)?'); if (reason) qualityM.mutate({ action: 'CORRECT', reason }); }}>
+                      Sửa nhầm
+                    </Button>
+                  )}
+                </div>
+                <p className="mt-2 text-xs text-slate-400">Các bước tiếp theo cập nhật qua phiếu nghiệm thu lắp đặt.</p>
+              </div>
+              <StatusBlock title="Trạng thái ký biên bản" map={SIGN_STATUS} value={p.signStatus} note="Cập nhật theo chữ ký trên biên bản nghiệm thu" />
             </div>
             <p className="mt-4 text-xs text-slate-500">
               “Hoàn thành” chỉ hiển thị khi thi công Đã lắp đặt, chất lượng Đạt nghiệm thu TVGS và biên bản Đã ký đủ các bên.
@@ -120,12 +146,10 @@ export function PositionDetailPage() {
           </Card>
 
           <Card title="Ảnh và file hiện trường">
-            <AttachmentsPanel entityType="position" entityId={p.id} kinds={['BEFORE', 'DURING', 'AFTER', 'OTHER']} />
+            <AttachmentsPanel entityType="position" entityId={p.id} kinds={['BEFORE', 'DURING', 'AFTER', 'FIELD_TEST', 'OTHER']} />
           </Card>
 
-          <Card title="Các lần kiểm tra, lỗi, lô vật tư, hồ sơ tham chiếu">
-            <p className="text-sm text-slate-500">Hiển thị khi triển khai phân hệ Hồ sơ (GĐ2), Nghiệm thu lắp đặt (GĐ4) và Quản lý lỗi (GĐ5).</p>
-          </Card>
+          <RoundsTimeline positionId={p.id} />
         </div>
 
         <div className="space-y-5">
@@ -273,5 +297,41 @@ function EditPositionModal({ position, onClose, onSaved }: { position: Position;
         </Field>
       </div>
     </Modal>
+  );
+}
+
+/** Dòng thời gian các lần kiểm tra của vị trí, qua mọi phiếu và công đoạn. */
+function RoundsTimeline({ positionId }: { positionId: string }) {
+  const { projectId } = useProject();
+  const q = useQuery({
+    queryKey: ['position-rounds', projectId, positionId],
+    queryFn: () =>
+      api.get<{ items: { id: string; roundNo: number; kind: string; result: string; createdAt: string; concludedAt?: string | null; concludedByName?: string | null; note?: string | null; fixNote?: string | null; failedItems: number; inspection: { id: string; code: string; stage: string; voidedAt?: string | null } }[] }>(
+        `/projects/${projectId}/positions/${positionId}/rounds`,
+      ),
+  });
+  return (
+    <Card title="Các lần kiểm tra (nghiệm thu lắp đặt)">
+      {q.isLoading && <Spinner />}
+      {q.data?.items.length === 0 && <p className="text-sm text-slate-500">Chưa có lần kiểm tra nào. Lỗi chi tiết và lô vật tư đã lắp hiển thị ở giai đoạn 5 và giai đoạn sau.</p>}
+      <ol className="relative space-y-3 border-l border-slate-200 pl-4">
+        {q.data?.items.map((r) => (
+          <li key={r.id} className="text-sm">
+            <span className={`absolute -left-1.5 mt-1.5 h-3 w-3 rounded-full border-2 border-white ${r.result === 'PASS' ? 'bg-emerald-500' : r.result === 'FAIL' ? 'bg-red-500' : 'bg-blue-500'}`} />
+            <div className="flex flex-wrap items-center gap-2">
+              <Link to={`/inspections/installation/${r.inspection.id}`} className="font-semibold text-brand-700 hover:underline">{r.inspection.code}</Link>
+              <StatusBadge map={STAGE} value={r.inspection.stage} />
+              <span>{r.kind === 'SUPERVISOR' ? 'Kết quả TVGS' : `Lần ${r.roundNo}`}</span>
+              <StatusBadge map={ROUND_RESULT} value={r.result} />
+              {r.failedItems > 0 && <span className="text-xs text-red-600">{r.failedItems} tiêu chí không đạt</span>}
+              {r.inspection.voidedAt && <Badge tone="gray">Phiếu đã huỷ</Badge>}
+            </div>
+            <div className="text-xs text-slate-500">{r.concludedByName ? `${r.concludedByName} · ${fmtDateTime(r.concludedAt)}` : `Tạo ${fmtDateTime(r.createdAt)}`}</div>
+            {r.note && <div className="text-xs text-slate-600">{r.note}</div>}
+            {r.fixNote && <div className="text-xs text-amber-700">Khắc phục: {r.fixNote}</div>}
+          </li>
+        ))}
+      </ol>
+    </Card>
   );
 }

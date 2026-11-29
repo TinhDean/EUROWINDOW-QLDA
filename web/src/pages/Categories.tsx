@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
+import { ChecklistTemplatesPanel } from './installation/ChecklistTemplates';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../components/Toast';
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorBox, Field, Modal, PageHeader, Spinner } from '../components/ui';
@@ -12,7 +14,8 @@ export function CategoriesPage() {
   const { user } = useAuth();
   const qc = useQueryClient();
   const toast = useToast();
-  const [type, setType] = useState('WORK_ITEM');
+  const [params] = useSearchParams();
+  const [type, setType] = useState(params.get('tab') === 'checklists' ? 'CHECKLIST' : 'WORK_ITEM');
   const [edit, setEdit] = useState<Partial<Category> | null>(null);
   const [del, setDel] = useState<Category | null>(null);
   // Quyền cấu hình: Admin hoặc trưởng bộ phận hồ sơ — backend kiểm tra lại
@@ -55,7 +58,7 @@ export function CategoriesPage() {
   const items = listQ.data?.items ?? [];
   return (
     <div>
-      <PageHeader title="Danh mục" subtitle="Mục đã được dữ liệu sử dụng chỉ được ngừng sử dụng, không được xoá. Checklist mẫu được bổ sung ở giai đoạn 4." />
+      <PageHeader title="Danh mục" subtitle="Mục đã được dữ liệu sử dụng chỉ được ngừng sử dụng, không được xoá." />
       <div className="grid gap-5 lg:grid-cols-[240px_1fr]">
         <nav className="card h-fit p-2">
           {Object.entries(CATEGORY_TYPES).map(([k, v]) => (
@@ -67,7 +70,15 @@ export function CategoriesPage() {
               {v}
             </button>
           ))}
+          <div className="my-2 border-t border-slate-200" />
+          <button
+            onClick={() => setType('CHECKLIST')}
+            className={`block w-full rounded-md px-3 py-2 text-left text-sm ${type === 'CHECKLIST' ? 'bg-brand-50 font-medium text-brand-700' : 'text-slate-600 hover:bg-slate-50'}`}
+          >
+            Checklist mẫu (theo dự án)
+          </button>
         </nav>
+        {type === 'CHECKLIST' ? <ChecklistTemplatesPanel /> : (
         <Card
           title={CATEGORY_TYPES[type]}
           actions={editable && <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setEdit({})}>Thêm</Button>}
@@ -111,6 +122,7 @@ export function CategoriesPage() {
             </div>
           )}
         </Card>
+        )}
       </div>
       <Modal
         open={!!edit}

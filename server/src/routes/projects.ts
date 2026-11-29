@@ -11,6 +11,7 @@ import { validateRule } from '../lib/positionCode.js';
 import { ensureApprovalCodes } from '../lib/documents.js';
 import { documentStats } from './documents.js';
 import { materialStats } from './materials.js';
+import { installationStats } from './installations.js';
 
 export const projectsRouter = Router();
 
@@ -58,6 +59,7 @@ const projectSchema = z.object({
   // Vai trò ký bắt buộc theo loại biên bản, ví dụ { material_inspection: ['PREPARED','SUPPLIER_REP','SUPERVISOR'] }
   requiredSignRoles: z.record(z.string(), z.array(z.string()).min(1, 'Chọn ít nhất một vai trò ký')).nullable().optional(),
   lotRequiresSupervisor: z.boolean().optional(),
+  fieldTestWorkItems: z.array(z.string().trim().min(1)).optional(),
 });
 
 function checkProject(data: z.infer<typeof projectSchema> | Partial<z.infer<typeof projectSchema>>) {
@@ -141,10 +143,11 @@ p.get('/stats', async (req, res) => {
   const toMap = <K extends string>(rows: { _count: number }[], key: K) =>
     Object.fromEntries(rows.map((r) => [(r as unknown as Record<K, string>)[key], r._count]));
   const blockRows = await prisma.block.findMany({ where: { projectId }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, name: true } });
-  const [documents, materials] = await Promise.all([documentStats(projectId, req.ctx!.project), materialStats(projectId)]);
+  const [documents, materials, installation] = await Promise.all([documentStats(projectId, req.ctx!.project), materialStats(projectId), installationStats(projectId)]);
   res.json({
     documents,
     materials,
+    installation,
     total,
     areas,
     blocks,
