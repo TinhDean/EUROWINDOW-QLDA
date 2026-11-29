@@ -7,8 +7,9 @@ import { useProject } from '../../lib/project';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmDialog, ErrorBox, Field, Modal, PageHeader, Spinner, StatusBadge } from '../../components/ui';
 import { AttachmentsPanel } from '../../components/Attachments';
-import { CONSTRUCTION_STATUS, QUALITY_STATUS, ROLE_LABELS, ROUND_RESULT, SIGN_STATUS, SITE_STATUS, STAGE, fmtDateTime, progressLabel, type StatusDef } from '../../lib/labels';
-import type { HistoryItem, Position } from '../../lib/types';
+import { CONSTRUCTION_STATUS, DEFECT_STATUS, QUALITY_STATUS, ROLE_LABELS, ROUND_RESULT, SEVERITY_TONE, SIGN_STATUS, SITE_STATUS, STAGE, fmtDateTime, progressLabel, type StatusDef } from '../../lib/labels';
+import { DefectFormModal } from '../../components/DefectForm';
+import type { DefectItem, HistoryItem, Position } from '../../lib/types';
 
 const FIELD_LABEL: Record<string, string> = {
   siteStatus: 'Mặt bằng',
@@ -149,6 +150,7 @@ export function PositionDetailPage() {
             <AttachmentsPanel entityType="position" entityId={p.id} kinds={['BEFORE', 'DURING', 'AFTER', 'FIELD_TEST', 'OTHER']} />
           </Card>
 
+          <PositionDefects positionId={p.id} positionCode={p.code} />
           <RoundsTimeline positionId={p.id} />
         </div>
 
@@ -332,6 +334,35 @@ function RoundsTimeline({ positionId }: { positionId: string }) {
           </li>
         ))}
       </ol>
+    </Card>
+  );
+}
+
+/** Lỗi của vị trí (mọi trạng thái) + ghi lỗi trực tiếp. */
+function PositionDefects({ positionId, positionCode }: { positionId: string; positionCode: string }) {
+  const { projectId, can } = useProject();
+  const [adding, setAdding] = useState(false);
+  const q = useQuery({
+    queryKey: ['defects', projectId, 'position', positionId],
+    queryFn: () => api.get<{ items: DefectItem[]; total: number }>(`/projects/${projectId}/defects`, { positionId, pageSize: 100 }),
+  });
+  const open = q.data?.items.filter((d) => !['CLOSED', 'VOIDED'].includes(d.status)).length ?? 0;
+  return (
+    <Card title={`Lỗi (${q.data?.total ?? 0}, đang mở ${open})`} actions={can('DEFECT_CREATE') && <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>Ghi lỗi</Button>}>
+      {q.data?.items.length === 0 && <p className="text-sm text-slate-500">Chưa có lỗi.</p>}
+      <ul className="divide-y divide-slate-100">
+        {q.data?.items.map((d) => (
+          <li key={d.id} className="flex flex-wrap items-center gap-2 py-1.5 text-sm">
+            <Link to={`/defects/${d.id}`} className="font-semibold text-brand-700 hover:underline">{d.code}</Link>
+            <Badge tone={SEVERITY_TONE[d.severity.code] ?? 'gray'}>{d.severity.name}</Badge>
+            <StatusBadge map={DEFECT_STATUS} value={d.status} />
+            {d.overdue && <Badge tone="red">Quá hạn</Badge>}
+            <span className="min-w-0 flex-1 truncate text-slate-600">{d.description}</span>
+            <span className="text-xs text-slate-500">hạn {fmtDateTime(d.dueDate).slice(0, 10)}</span>
+          </li>
+        ))}
+      </ul>
+      {adding && <DefectFormModal defaults={{ positionId, positionLabel: positionCode }} onClose={() => setAdding(false)} />}
     </Card>
   );
 }

@@ -412,6 +412,7 @@ export interface InspectionRound {
   fixReportedAt?: string | null;
   afterFixPhotos: number;
   photos: number;
+  defects: RoundDefect[];
   createdAt: string;
   items: RoundItem[];
   position: Position & { productType: { code: string; workItem: { code: string; name: string } } };
@@ -439,4 +440,52 @@ export interface InstallationInspection {
   voidReason?: string | null;
   createdById?: string | null;
   rounds: InspectionRound[];
+}
+
+export interface DefectItem {
+  id: string;
+  code: string;
+  positionId: string;
+  position: { id: string; code: string; qualityStatus: string; block: { id: string; code: string }; floor: { id: string; code: string; name: string }; area: { id: string; code: string }; productType: { code: string; workItem: { id: string; code: string; name: string } } };
+  roundId?: string | null;
+  round?: { id: string; roundNo: number; kind: string; inspection: { id: string; code: string; stage: string } } | null;
+  templateItemId?: string | null;
+  source: string;
+  type?: { id: string; code: string; name: string; groupName?: string | null } | null;
+  severity: { id: string; code: string; name: string };
+  locationNote?: string | null;
+  description: string;
+  measuredValue?: number | null;
+  cause?: string | null;
+  responsibleOrg?: { id: string; name: string } | null;
+  responsibleOrgId?: string | null;
+  responsibleText?: string | null;
+  assignee?: { id: string; fullName: string } | null;
+  assigneeId?: string | null;
+  detectedAt: string;
+  dueDate?: string | null;
+  fixMeasure?: string | null;
+  fixReportedAt?: string | null;
+  fixCount: number;
+  lastRecheckAt?: string | null;
+  lastRecheckResult?: string | null;
+  blocksSubmission: boolean;
+  status: string;
+  statusAt: string;
+  closedAt?: string | null;
+  voidReason?: string | null;
+  createdById?: string | null;
+  overdue?: boolean;
+  rechecks?: { id: string; no: number; result: string; note?: string | null; checkedByName?: string | null; checkedAt: string }[];
+}
+
+export interface RoundDefect {
+  id: string;
+  code: string;
+  status: string;
+  source: string;
+  description: string;
+  blocksSubmission: boolean;
+  dueDate?: string | null;
+  severity: { code: string; name: string };
 }

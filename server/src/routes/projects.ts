@@ -12,6 +12,7 @@ import { ensureApprovalCodes } from '../lib/documents.js';
 import { documentStats } from './documents.js';
 import { materialStats } from './materials.js';
 import { installationStats } from './installations.js';
+import { defectStats } from './defects.js';
 
 export const projectsRouter = Router();
 
@@ -143,11 +144,12 @@ p.get('/stats', async (req, res) => {
   const toMap = <K extends string>(rows: { _count: number }[], key: K) =>
     Object.fromEntries(rows.map((r) => [(r as unknown as Record<K, string>)[key], r._count]));
   const blockRows = await prisma.block.findMany({ where: { projectId }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, name: true } });
-  const [documents, materials, installation] = await Promise.all([documentStats(projectId, req.ctx!.project), materialStats(projectId), installationStats(projectId)]);
+  const [documents, materials, installation, defects] = await Promise.all([documentStats(projectId, req.ctx!.project), materialStats(projectId), installationStats(projectId), defectStats(projectId)]);
   res.json({
     documents,
     materials,
     installation,
+    defects,
     total,
     areas,
     blocks,

@@ -31,6 +31,10 @@ export async function categoryUsage(cat: Category): Promise<number> {
       return prisma.document.count({ where: { typeId: cat.id } });
     case 'MATERIAL_TYPE':
       return (await prisma.documentScope.count({ where: { materialTypeId: cat.id } })) + (await prisma.materialInspectionLine.count({ where: { materialTypeId: cat.id } }));
+    case 'DEFECT_TYPE':
+      return prisma.defect.count({ where: { typeId: cat.id } });
+    case 'DEFECT_SEVERITY':
+      return prisma.defect.count({ where: { severityId: cat.id } });
     case 'UNIT':
       return prisma.materialInspectionLine.count({ where: { unitId: cat.id } });
     default:

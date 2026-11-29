@@ -26,6 +26,7 @@ async function assertEntityInProject(projectId: string, entityType: string, enti
     installation_inspection: () => prisma.installationInspection.findFirst({ where: { id: entityId, projectId, voidedAt: null } }),
     inspection_round: () => prisma.inspectionRound.findFirst({ where: { id: entityId, projectId, inspection: { voidedAt: null } } }),
     inspection_item: () => prisma.inspectionItem.findFirst({ where: { id: entityId, round: { projectId, inspection: { voidedAt: null } } } }),
+    defect: () => prisma.defect.findFirst({ where: { id: entityId, projectId, voidedAt: null } }),
   };
   const finder = finders[entityType];
   if (!finder) throw badRequest(`Loại đối tượng không hỗ trợ: ${entityType}`);

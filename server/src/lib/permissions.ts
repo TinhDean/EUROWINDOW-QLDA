@@ -17,6 +17,7 @@ export const ACTIONS = [
   'DISPOSITION_QUARANTINE', // Xác nhận cách ly
   'DISPOSITION_CONDITIONAL', // Chấp nhận có điều kiện
   'DEFECT_CREATE',
+  'DEFECT_ASSIGN', // Báo cáo / giao lỗi: đơn vị chịu trách nhiệm, người xử lý, hạn
   'DEFECT_FIX_UPDATE',
   'DEFECT_RECHECK_CLOSE',
   'DEFECT_VOID', // Huỷ lỗi ghi nhầm
@@ -53,6 +54,7 @@ export const DEFAULT_MATRIX: Record<ProjectRole, Record<Action, Grant>> = {
     SITE_STATUS_UPDATE: true,
     DISPOSITION_RETURN_EXCHANGE: true,
     DEFECT_CREATE: true,
+    DEFECT_ASSIGN: true,
     DEFECT_FIX_UPDATE: true,
     DEFECT_VOID: true,
     VOID_SIGNED: true,
@@ -70,6 +72,7 @@ export const DEFAULT_MATRIX: Record<ProjectRole, Record<Action, Grant>> = {
     SITE_STATUS_UPDATE: true,
     DISPOSITION_QUARANTINE: true,
     DEFECT_CREATE: true,
+    DEFECT_ASSIGN: true,
     DEFECT_FIX_UPDATE: true,
     DEFECT_RECHECK_CLOSE: true,
     DEFECT_VOID: 'lead',

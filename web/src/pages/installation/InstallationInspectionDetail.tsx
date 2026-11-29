@@ -24,6 +24,8 @@ import {
 } from '../../lib/labels';
 import type { ChecklistItemTemplate, InspectionRound, InstallationInspection, Signature, SourceVersion } from '../../lib/types';
 import { toleranceText } from './ChecklistTemplates';
+import { DefectFormModal, type DefectDefaults } from '../../components/DefectForm';
+import { DEFECT_STATUS, SEVERITY_TONE } from '../../lib/labels';
 
 interface Detail {
   inspection: InstallationInspection;
@@ -380,6 +382,8 @@ function RoundView({ inspection, round: r, isLatest, voided, onChanged, onBlocke
   const [dirty, setDirty] = useState(false);
   const [conclude, setConclude] = useState<'PASS' | 'FAIL' | null>(null);
   const [supervisor, setSupervisor] = useState<'PASS' | 'FAIL' | null>(null);
+  const [defectFor, setDefectFor] = useState<DefectDefaults | null>(null);
+  const canRecordDefect = !voided && isLatest && r.result !== 'PASS' && can('DEFECT_CREATE');
   useEffect(() => {
     setDraft(Object.fromEntries(r.items.map((i) => [i.templateItemId, { measuredValue: i.measuredValue?.toString() ?? '', passed: i.passed, note: i.note ?? '' }])));
     setDirty(false);
@@ -428,11 +432,52 @@ function RoundView({ inspection, round: r, isLatest, voided, onChanged, onBlocke
             const t = tItems.get(it.templateItemId);
             const v = draft[it.templateItemId];
             if (!t || !v) return null;
-            return <ItemCard key={it.id} t={t} item={it} value={v} editable={editable} onChange={(patch) => setItem(it.templateItemId, patch)} onPhoto={onChanged} />;
+            return (
+              <ItemCard
+                key={it.id}
+                t={t}
+                item={it}
+                value={v}
+                editable={editable}
+                onChange={(patch) => setItem(it.templateItemId, patch)}
+                onPhoto={onChanged}
+                defects={r.defects.filter((x) => x.description && it.passed === false).length}
+                onRecordDefect={
+                  canRecordDefect && v.passed === false
+                    ? () => setDefectFor({ positionId: r.positionId, positionLabel: r.position.code, roundId: r.id, templateItemId: it.templateItemId, description: [t.name, v.note].filter(Boolean).join(': '), measuredValue: v.measuredValue === '' ? null : Number(v.measuredValue) })
+                    : undefined
+                }
+              />
+            );
           })}
         </ul>
       )}
       {r.kind === 'CHECK' && r.items.length === 0 && <p className="text-sm text-slate-500">Không có checklist — kết luận theo kiểm tra thực tế, ghi rõ nội dung trong ghi chú.</p>}
+
+      <div className="rounded-md border border-slate-200">
+        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
+          <span>Lỗi ghi nhận ở lần này ({r.defects.length})</span>
+          {canRecordDefect && (
+            <Button size="sm" variant="secondary" onClick={() => setDefectFor({ positionId: r.positionId, positionLabel: r.position.code, roundId: r.id, source: r.kind === 'SUPERVISOR' ? 'SUPERVISOR' : undefined })}>
+              {r.kind === 'SUPERVISOR' ? 'Ghi yêu cầu của tư vấn (lỗi)' : 'Ghi lỗi'}
+            </Button>
+          )}
+        </div>
+        {r.defects.length === 0 ? (
+          <p className="px-3 py-2 text-xs text-slate-500">{r.kind === 'SUPERVISOR' ? 'Tư vấn yêu cầu khắc phục → ghi từng yêu cầu thành lỗi (nguồn: tư vấn) trước khi ghi nhận kết quả.' : 'Kết luận "Không đạt" cần ít nhất một lỗi.'}</p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {r.defects.map((x) => (
+              <li key={x.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-sm">
+                <Link to={`/defects/${x.id}`} className="font-semibold text-brand-700 hover:underline">{x.code}</Link>
+                <Badge tone={SEVERITY_TONE[x.severity.code] ?? 'gray'}>{x.severity.name}</Badge>
+                <StatusBadge map={DEFECT_STATUS} value={x.status} />
+                <span className="min-w-0 flex-1 truncate text-slate-600">{x.description}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       {editable && (
         <div className="sticky bottom-0 -mx-4 flex flex-wrap gap-2 border-t border-slate-200 bg-white px-4 py-3">
@@ -477,6 +522,7 @@ function RoundView({ inspection, round: r, isLatest, voided, onChanged, onBlocke
 
       {conclude && <ConcludeModal round={r} result={conclude} onClose={() => setConclude(null)} onDone={onChanged} onBlocked={onBlocked} />}
       {supervisor && <SupervisorModal round={r} result={supervisor} onClose={() => setSupervisor(null)} onDone={onChanged} onBlocked={onBlocked} />}
+      {defectFor && <DefectFormModal defaults={defectFor} onClose={() => setDefectFor(null)} onCreated={onChanged} />}
     </div>
   );
 }
@@ -488,7 +534,10 @@ function ItemCard({
   editable,
   onChange,
   onPhoto,
+  onRecordDefect,
 }: {
+  onRecordDefect?: () => void;
+  defects?: number;
   t: ChecklistItemTemplate;
   item: InspectionRound['items'][number];
   value: { measuredValue: string; passed: boolean | null; note: string };
@@ -554,6 +603,9 @@ function ItemCard({
         </div>
         {(value.passed === false || value.note) && (
           <input className="input min-w-[200px] flex-1 py-2" placeholder="Mô tả nội dung không đạt / ghi chú" value={value.note} disabled={!editable} onChange={(e) => onChange({ note: e.target.value })} />
+        )}
+        {onRecordDefect && item.passed === false && (
+          <Button size="sm" variant="danger" onClick={onRecordDefect}>Ghi lỗi</Button>
         )}
       </div>
     </li>
@@ -621,21 +673,22 @@ function FixBox({ round: r, onReported, onRecheck, onError }: { round: Inspectio
     <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm">
       <div className="mb-2 font-semibold text-amber-900">{r.kind === 'SUPERVISOR' ? 'Tư vấn yêu cầu khắc phục' : 'Không đạt — cần khắc phục'}</div>
       {!r.fixReportedAt ? (
-        can('DEFECT_FIX_UPDATE') ? (
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span>Ảnh sau khắc phục:</span>
-              <PhotoButton entityType="inspection_round" entityId={r.id} kind="AFTER_FIX" count={r.afterFixPhotos} required onDone={onReported} />
-            </div>
-            <textarea className="input" placeholder="Biện pháp khắc phục đã thực hiện" value={fixNote} onChange={(e) => setFixNote(e.target.value)} />
-            <Button size="sm" loading={report.isPending} onClick={() => report.mutate()}>Báo đã khắc phục</Button>
-          </div>
-        ) : (
-          <p>Chờ đội thi công khắc phục và giám sát hiện trường ghi nhận.</p>
-        )
+        <div className="space-y-2">
+          <p className="text-amber-900">
+            Từng lỗi đi qua: giao việc → khắc phục (biện pháp + ảnh sau khắc phục) → <b>Chờ kiểm tra lại</b>. Khi mọi lỗi đã ở "Chờ kiểm tra lại", báo đã khắc phục cho vị trí:
+            {' '}
+            {r.defects.filter((x) => !['AWAITING_RECHECK', 'FIXED', 'CLOSED'].includes(x.status)).length === 0 ? <b>đủ điều kiện</b> : <>còn {r.defects.filter((x) => !['AWAITING_RECHECK', 'FIXED', 'CLOSED'].includes(x.status)).map((x) => x.code).join(', ')}</>}
+          </p>
+          {can('DEFECT_FIX_UPDATE') && (
+            <>
+              <textarea className="input" placeholder="Tóm tắt biện pháp khắc phục cho vị trí" value={fixNote} onChange={(e) => setFixNote(e.target.value)} />
+              <Button size="sm" loading={report.isPending} onClick={() => report.mutate()}>Báo đã khắc phục vị trí</Button>
+            </>
+          )}
+        </div>
       ) : (
         <div className="space-y-2">
-          <p>Đã báo khắc phục {fmtDateTime(r.fixReportedAt)}: {r.fixNote} ({r.afterFixPhotos} ảnh)</p>
+          <p>Đã báo khắc phục {fmtDateTime(r.fixReportedAt)}: {r.fixNote}. Lần kiểm tra lại chỉ Đạt được khi QA/QC đã kiểm tra lại đạt từng lỗi.</p>
           {can('INSPECTION_CREATE') && <Button size="sm" icon={<RotateCcw className="h-4 w-4" />} onClick={onRecheck}>Kiểm tra lại (tạo lần {r.roundNo + 1})</Button>}
         </div>
       )}
@@ -705,7 +758,12 @@ function SupervisorModal({ round: r, result, onClose, onDone, onBlocked }: { rou
         <Field label="Biên bản / văn bản có chữ ký tư vấn" hint="Bắt buộc với lần ghi nhận đầu tiên của phiếu">
           <input type="file" multiple accept=".pdf,image/*" className="input py-1.5" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
         </Field>
-        <Field label={result === 'FAIL' ? 'Nội dung tư vấn yêu cầu khắc phục' : 'Ghi chú'} required={result === 'FAIL'}>
+        {result === 'FAIL' && (r.defects.filter((x) => x.source === 'SUPERVISOR').length === 0 ? (
+          <p className="rounded-md bg-red-50 p-2 text-red-800">Chưa ghi yêu cầu của tư vấn thành lỗi. Đóng cửa sổ này, bấm "Ghi yêu cầu của tư vấn (lỗi)" trước.</p>
+        ) : (
+          <p className="rounded-md bg-slate-50 p-2 text-slate-700">Yêu cầu đã ghi thành lỗi: {r.defects.filter((x) => x.source === 'SUPERVISOR').map((x) => x.code).join(', ')}</p>
+        ))}
+        <Field label={result === 'FAIL' ? 'Ghi chú chung' : 'Ghi chú'}>
           <textarea className="input" value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
       </div>

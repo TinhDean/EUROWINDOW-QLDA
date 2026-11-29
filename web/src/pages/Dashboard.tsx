@@ -8,6 +8,7 @@ import { Card, EmptyState, ErrorBox, PageHeader, Spinner, StatCard, toneDot } fr
 import type { BlockNode } from '../lib/types';
 import type { MaterialStats } from './materials/MaterialInspectionsPage';
 import type { InstallationStats } from './installation/InstallationInspectionsPage';
+import type { DefectStats } from './defects/DefectsPage';
 import { fmtQty } from '../lib/labels';
 
 interface Stats {
@@ -23,6 +24,7 @@ interface Stats {
   byBlock: { id: string; code: string; name: string; construction: Record<string, number> }[];
   materials: MaterialStats;
   installation: InstallationStats;
+  defects: DefectStats;
   documents: { total: number; byStatus: Record<string, number>; approvedA: number; approvedB: number; revising: number; overdue: number };
 }
 
@@ -89,6 +91,25 @@ export function DashboardPage() {
               tone="amber"
               hint={`Trả ${fmtQty(s.materials.byDisposition.RETURN ?? 0)} · Đổi ${fmtQty(s.materials.byDisposition.EXCHANGE ?? 0)} · Cách ly ${fmtQty(s.materials.byDisposition.QUARANTINE ?? 0)} · Có ĐK ${fmtQty(s.materials.byDisposition.CONDITIONAL ?? 0)} · Chưa xử lý ${fmtQty(s.materials.byDisposition.NONE ?? 0)}`}
             />
+          </div>
+        </section>
+      )}
+      {s && (
+        <section className="mb-5">
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Quản lý lỗi</h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+            <StatCard label="Tổng số lỗi" value={s.defects.total} tone="slate" to="/defects" />
+            <StatCard label="Lỗi mới phát sinh" value={s.defects.byStatus.NEW ?? 0} tone="red" to="/defects?status=NEW" />
+            <StatCard label="Lỗi đang xử lý" value={s.defects.inProgress} tone="blue" to="/defects?status=REPORTED,IN_PROGRESS" />
+            <StatCard label="Chờ kiểm tra lại" value={s.defects.byStatus.AWAITING_RECHECK ?? 0} tone="violet" to="/defects?status=AWAITING_RECHECK" />
+            <StatCard label="Lỗi đã đóng" value={s.defects.byStatus.CLOSED ?? 0} tone="green" to="/defects?status=CLOSED" />
+            <StatCard label="Lỗi quá hạn" value={s.defects.overdue} tone="red" to="/defects?overdue=true" />
+            <StatCard label="Nghiêm trọng đang mở" value={s.defects.criticalOpen} tone="red" hint={`TB khắc phục ${s.defects.avgFixDays ?? '—'} ngày`} to="/defects?severityCode=CRITICAL&open=true" />
+          </div>
+          <div className="mt-3 grid gap-3 lg:grid-cols-3">
+            <Breakdown title="Lỗi theo hạng mục" data={s.defects.byWorkItem} />
+            <Breakdown title="Lỗi theo loại" data={s.defects.byType} />
+            <Breakdown title="Lỗi theo đơn vị chịu trách nhiệm" data={s.defects.byResponsible} />
           </div>
         </section>
       )}
@@ -208,6 +229,25 @@ function Legend({ map }: { map: typeof CONSTRUCTION_STATUS }) {
           {d.label}
         </span>
       ))}
+    </div>
+  );
+}
+
+function Breakdown({ title, data }: { title: string; data: Record<string, { total: number; open: number }> }) {
+  const rows = Object.entries(data).sort((a, b) => b[1].total - a[1].total).slice(0, 6);
+  const max = Math.max(1, ...rows.map(([, v]) => v.total));
+  return (
+    <div className="card p-3">
+      <div className="mb-2 text-xs font-semibold text-slate-600">{title}</div>
+      {rows.length === 0 && <p className="text-xs text-slate-400">Chưa có dữ liệu</p>}
+      <ul className="space-y-1.5">
+        {rows.map(([k, v]) => (
+          <li key={k} className="text-xs">
+            <div className="flex justify-between"><span className="truncate text-slate-700">{k}</span><span className="tabular-nums text-slate-600">{v.open} mở / {v.total}</span></div>
+            <div className="mt-0.5 h-1.5 rounded bg-slate-100"><div className="h-1.5 rounded bg-red-400" style={{ width: `${(v.total / max) * 100}%` }} /></div>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { PrismaClient, type CategoryType, type ProjectRole } from '@prisma/clien
 import bcrypt from 'bcryptjs';
 import { applySampleProgress } from './sample-progress.js';
 import { applySampleChecklists } from './sample-checklists.js';
+import { applySampleWorkflow } from './sample-workflow.js';
 
 const prisma = new PrismaClient();
 
@@ -227,6 +228,11 @@ async function main() {
   if (progressed) console.log(`Đã gán tiến độ mẫu cho ${progressed} vị trí`);
   const checklists = await applySampleChecklists(prisma);
   if (checklists) console.log(`Đã tạo ${checklists} checklist mẫu cho dự án A`);
+  // Dữ liệu theo luồng nghiệp vụ (chạy qua API) — bỏ qua khi chạy kiểm thử để kiểm thử nhanh và độc lập
+  if (!process.env.SKIP_SAMPLE_WORKFLOW) {
+    const flow = await applySampleWorkflow(prisma);
+    if (flow) for (const line of flow) console.log(line);
+  }
   console.log('Seed xong. Admin: admin@eurowindow.local /', adminPassword, '— người dùng mẫu: mật khẩu', demoPassword);
 }
 

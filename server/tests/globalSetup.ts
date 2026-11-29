@@ -6,7 +6,7 @@ import { execSync } from 'node:child_process';
  */
 export default function setup() {
   const url = 'postgresql://eurowindow:eurowindow@localhost:5433/eurowindow?schema=test';
-  const env = { ...process.env, DATABASE_URL: url };
+  const env = { ...process.env, DATABASE_URL: url, SKIP_SAMPLE_WORKFLOW: '1' };
   execSync('npx prisma migrate deploy', { env, stdio: 'inherit' });
   execSync('npx tsx prisma/seed.ts', { env, stdio: 'inherit' });
 }

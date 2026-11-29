@@ -10,6 +10,8 @@ import { memoryUpload } from '../lib/upload.js';
 import { parsePayload, stageFiles } from '../lib/requestFiles.js';
 import { assertReferenceableVersion, SIGN_ROLES } from '../lib/documents.js';
 import { signStatusFrom } from '../lib/materialWorkflow.js';
+import { RESOLVED_STATUSES } from '../lib/defectWorkflow.js';
+import { openBlockingDefects, roundDefects } from './defects.js';
 import {
   CRITERIA_SOURCE_TYPES,
   DRAWING_TYPES,
@@ -435,6 +437,11 @@ installationsRouter.get('/installation-inspections/:id', async (req, res) => {
   const roundIds = insp.rounds.map((r) => r.id);
   const itemIds = insp.rounds.flatMap((r) => r.items.map((i) => i.id));
   const versionIds = [insp.drawingVersionId, insp.methodVersionId, ...(insp.template?.items.map((i) => i.sourceVersionId) ?? [])].filter(Boolean) as string[];
+  const defects = await prisma.defect.findMany({
+    where: { roundId: { in: roundIds }, voidedAt: null },
+    select: { id: true, code: true, status: true, source: true, description: true, roundId: true, blocksSubmission: true, dueDate: true, severity: { select: { code: true, name: true } } },
+    orderBy: { code: 'asc' },
+  });
   const [photos, signatures, versions, history, fieldTests] = await Promise.all([
     prisma.attachment.groupBy({ by: ['entityType', 'entityId', 'kind'], where: { projectId: project.id, voidedAt: null, OR: [{ entityType: 'inspection_item', entityId: { in: itemIds } }, { entityType: 'inspection_round', entityId: { in: roundIds } }] }, _count: true }),
     prisma.signature.findMany({ where: { entityType: ENTITY, entityId: insp.id }, orderBy: { signedAt: 'asc' } }),
@@ -453,6 +460,7 @@ installationsRouter.get('/installation-inspections/:id', async (req, res) => {
       template: insp.template ? { ...insp.template, items: insp.template.items.map((t) => ({ ...t, source: vmap.get(t.sourceVersionId) ?? null })) } : null,
       rounds: insp.rounds.map((r) => ({
         ...r,
+        defects: defects.filter((x) => x.roundId === r.id),
         afterFixPhotos: photoCount('inspection_round', r.id, 'AFTER_FIX'),
         photos: photoCount('inspection_round', r.id),
         items: r.items.map((i) => {
@@ -598,6 +606,17 @@ installationsRouter.post('/inspection-rounds/:rid/conclude', requirePerm('INSPEC
   if (internal && !expected.includes(r.position.qualityStatus)) {
     missing.push({ code: 'qualityState', message: `${r.position.code}: trạng thái chất lượng hiện là "${QUALITY_LABEL[r.position.qualityStatus]}", không khớp bước kiểm tra này`, link: positionLink(r.positionId) });
   }
+  // Mục 6.8: "Không đạt" cần ít nhất một lỗi được ghi nhận cho lần kiểm tra này
+  if (body.result === 'FAIL' && (await roundDefects(r.id)).length === 0) {
+    missing.push({ code: 'noDefect', message: 'Ghi nhận ít nhất một lỗi cho lần kiểm tra này (nút "Ghi lỗi" ở tiêu chí không đạt)', link: link(r.inspectionId) });
+  }
+  // Mục 6.4: lần kiểm tra lại liên kết với lỗi của lần trước — chỉ Đạt khi mọi lỗi đó đã được QA/QC kiểm tra lại đạt
+  if (body.result === 'PASS' && r.prevRoundId) {
+    const prevOpen = (await roundDefects(r.prevRoundId)).filter((d) => !RESOLVED_STATUSES.includes(d.status));
+    if (prevOpen.length) {
+      missing.push({ code: 'prevDefectsOpen', message: `Lỗi của lần trước chưa được kiểm tra lại đạt: ${prevOpen.map((d) => d.code).join(', ')}`, link: `/defects?roundId=${r.prevRoundId}` });
+    }
+  }
   if (missing.length) throw blocked('Chưa đủ điều kiện kết luận', missing);
 
   await prisma.$transaction(async (tx) => {
@@ -615,15 +634,25 @@ installationsRouter.post('/inspection-rounds/:rid/conclude', requirePerm('INSPEC
   res.json(await prisma.inspectionRound.findUniqueOrThrow({ where: { id: r.id } }));
 });
 
-/** Báo đã khắc phục (đội thi công làm xong, GS/CHT/QA ghi nhận) — bắt buộc ảnh sau khắc phục. */
+/**
+ * Báo đã khắc phục (Không đạt – cần khắc phục → Đã khắc phục – chờ kiểm tra lại, mục 6.8):
+ * mọi lỗi của lần kiểm tra đã ở "Chờ kiểm tra lại" (tức đã có biện pháp và ảnh sau khắc phục) hoặc đã khắc phục.
+ */
 installationsRouter.post('/inspection-rounds/:rid/report-fix', requirePerm('DEFECT_FIX_UPDATE'), async (req, res) => {
   const r = await loadRound(req, param(req, 'rid'));
   const { fixNote } = z.object({ fixNote: z.string().trim().min(3, 'Nhập biện pháp khắc phục') }).parse(req.body);
   if (r.result !== 'FAIL') throw conflict('Chỉ báo khắc phục cho lần kiểm tra Không đạt');
   const latest = await latestRoundOf(r.inspectionId, r.positionId);
   if (latest.id !== r.id) throw conflict('Đã có lần kiểm tra mới hơn');
-  const photos = await prisma.attachment.count({ where: { entityType: 'inspection_round', entityId: r.id, kind: 'AFTER_FIX', voidedAt: null } });
-  if (photos === 0) throw blocked('Thiếu ảnh sau khắc phục', [{ code: 'afterFixPhoto', message: 'Chụp / đính ảnh sau khắc phục trước khi báo đã khắc phục', link: link(r.inspectionId) }]);
+  const defects = await roundDefects(r.id);
+  const notFixed = defects.filter((d) => !['AWAITING_RECHECK', 'FIXED', 'CLOSED'].includes(d.status));
+  if (defects.length === 0 || notFixed.length) {
+    throw blocked('Lỗi chưa khắc phục xong', [
+      defects.length === 0
+        ? { code: 'noDefect', message: 'Lần kiểm tra chưa có lỗi được ghi nhận', link: link(r.inspectionId) }
+        : { code: 'defectsNotFixed', message: `Mọi lỗi phải ở "Chờ kiểm tra lại" (đã có biện pháp và ảnh sau khắc phục): còn ${notFixed.map((d) => d.code).join(', ')}`, link: `/defects?roundId=${r.id}` },
+    ]);
+  }
   await prisma.$transaction(async (tx) => {
     const g = await tx.inspectionRound.updateMany({ where: { id: r.id, fixReportedAt: null }, data: { fixNote, fixReportedAt: new Date(), fixReportedById: req.user!.id } });
     if (g.count === 0) throw conflict('Đã báo khắc phục');
@@ -688,6 +717,10 @@ installationsRouter.post('/installation-inspections/:id/submit', requirePerm('IN
       ).filter((m) => !(m.code === 'submittedAt' && missing.some((x) => x.code === 'submittedAt'))),
     );
   }
+  for (const b of await openBlockingDefects([...seen])) {
+    const code = rounds.find((r) => r.positionId === b.positionId)!.position.code;
+    missing.push({ code: `blockingDefect:${b.code}`, message: `${code}: còn lỗi ${b.code} có cờ "Chặn trình tư vấn" chưa đóng`, link: `/defects/${b.id}` });
+  }
   if (missing.length) throw blocked('Chưa đủ điều kiện trình tư vấn', missing);
   await prisma.$transaction(async (tx) => {
     const g = await tx.installationInspection.updateMany({ where: { id: insp.id, submittedAt: null }, data: { submittedAt, updatedById: req.user!.id } });
@@ -706,7 +739,7 @@ const supervisorSchema = z.object({ result: z.enum(['PASS', 'FAIL']), note: opti
 
 /**
  * Ghi nhận kết quả tư vấn cho một vị trí — theo biên bản/văn bản có chữ ký tư vấn (bắt buộc đính kèm, ít nhất một lần cho phiếu).
- *  Đạt → Đạt nghiệm thu TVGS; không đạt → Tư vấn yêu cầu khắc phục (ghi yêu cầu; giai đoạn 5 chuyển thành lỗi nguồn tư vấn).
+ *  Đạt → Đạt nghiệm thu TVGS; không đạt → Tư vấn yêu cầu khắc phục — yêu cầu của tư vấn phải được ghi thành lỗi (nguồn: tư vấn).
  */
 installationsRouter.post('/inspection-rounds/:rid/supervisor-result', requirePerm('INSPECTION_CONCLUDE'), upload.array('files', 5), async (req, res) => {
   const r = await loadRound(req, param(req, 'rid'));
@@ -719,7 +752,9 @@ installationsRouter.post('/inspection-rounds/:rid/supervisor-result', requirePer
   if (r.position.qualityStatus !== 'SUBMITTED_TO_SUPERVISOR') missing.push({ code: 'qualityState', message: `${r.position.code}: chưa ở trạng thái Đã trình tư vấn giám sát`, link: positionLink(r.positionId) });
   const existingDocs = await prisma.attachment.count({ where: { entityType: ENTITY, entityId: r.inspectionId, kind: 'APPROVED', voidedAt: null } });
   if (files.length === 0 && existingDocs === 0) missing.push({ code: 'supervisorDoc', message: 'Đính biên bản / văn bản có chữ ký tư vấn giám sát' });
-  if (body.result === 'FAIL' && !body.note) missing.push({ code: 'note', message: 'Ghi nội dung tư vấn yêu cầu khắc phục' });
+  if (body.result === 'FAIL' && !(await roundDefects(r.id)).some((d) => d.source === 'SUPERVISOR')) {
+    missing.push({ code: 'noSupervisorDefect', message: 'Ghi yêu cầu của tư vấn thành lỗi (nguồn: Tư vấn giám sát) cho vị trí này trước', link: link(r.inspectionId) });
+  }
   if (missing.length) throw blocked('Chưa đủ điều kiện ghi nhận kết quả tư vấn', missing);
   const staged = await stageFiles(files);
   await prisma
@@ -752,6 +787,7 @@ installationsRouter.post('/inspection-rounds/:rid/resubmit', requirePerm('INSPEC
     missing.push({ code: 'recheckPass', message: 'QA/QC phải kiểm tra lại đạt các yêu cầu của tư vấn (lần kiểm tra lại mới nhất Đạt) trước khi trình lại', link: link(r.inspectionId) });
   }
   if (!submittedAt) missing.push({ code: 'submittedAt', message: 'Nhập ngày trình lại' });
+  for (const b of await openBlockingDefects([r.positionId])) missing.push({ code: `blockingDefect:${b.code}`, message: `Còn lỗi ${b.code} có cờ "Chặn trình tư vấn" chưa đóng`, link: `/defects/${b.id}` });
   if (missing.length) throw blocked('Chưa đủ điều kiện trình lại', missing);
   await prisma.$transaction(async (tx) => {
     await setQuality(req, tx, r.position, 'SUBMITTED_TO_SUPERVISOR', `Trình lại tư vấn ngày ${submittedAt!.toISOString().slice(0, 10)}`);

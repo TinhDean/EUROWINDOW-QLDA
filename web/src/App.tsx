@@ -18,6 +18,9 @@ import { MaterialInspectionDetailPage } from './pages/materials/MaterialInspecti
 import { MaterialMinutesPrintPage } from './pages/materials/MaterialMinutesPrint';
 import { InstallationInspectionsPage } from './pages/installation/InstallationInspectionsPage';
 import { InstallationInspectionDetailPage } from './pages/installation/InstallationInspectionDetail';
+import { DefectsPage } from './pages/defects/DefectsPage';
+import { DefectDetailPage } from './pages/defects/DefectDetail';
+import { DefectsPrintPage } from './pages/defects/DefectsPrint';
 import type { ReactNode } from 'react';
 
 /** Trang cần có dự án đang chọn. */
@@ -42,6 +45,7 @@ export function App() {
   }
   return (
     <Routes>
+      <Route path="defects/print" element={<NeedProject><DefectsPrintPage /></NeedProject>} />
       <Route path="inspections/materials/:id/print" element={<NeedProject><MaterialMinutesPrintPage /></NeedProject>} />
       <Route element={<Layout />}>
         <Route index element={<NeedProject><DashboardPage /></NeedProject>} />
@@ -52,7 +56,8 @@ export function App() {
         <Route path="inspections/materials/:id" element={<NeedProject><MaterialInspectionDetailPage /></NeedProject>} />
         <Route path="inspections/installation" element={<NeedProject><InstallationInspectionsPage /></NeedProject>} />
         <Route path="inspections/installation/:id" element={<NeedProject><InstallationInspectionDetailPage /></NeedProject>} />
-        <Route path="defects" element={<PlaceholderPage title="Quản lý lỗi" phase={5} description="Lỗi theo vị trí và lần kiểm tra, mức độ, hạn khắc phục, kiểm tra lại, chặn trình tư vấn." />} />
+        <Route path="defects" element={<NeedProject><DefectsPage /></NeedProject>} />
+        <Route path="defects/:id" element={<NeedProject><DefectDetailPage /></NeedProject>} />
         <Route path="reports" element={<PlaceholderPage title="Báo cáo" phase={6} description="Biểu đồ, ma trận Block × tầng, xuất Excel/PDF, in biên bản và danh sách lỗi." />} />
         <Route path="project" element={<NeedProject><ProjectPage /></NeedProject>} />
         <Route path="project/positions/:id" element={<NeedProject><PositionDetailPage /></NeedProject>} />

@@ -104,6 +104,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   DISPOSITION_QUARANTINE: 'Xác nhận cách ly vật tư',
   DISPOSITION_CONDITIONAL: 'Chấp nhận có điều kiện',
   DEFECT_CREATE: 'Tạo lỗi',
+  DEFECT_ASSIGN: 'Báo cáo, giao lỗi (đơn vị, người xử lý, hạn)',
   DEFECT_FIX_UPDATE: 'Cập nhật khắc phục',
   DEFECT_RECHECK_CLOSE: 'Kiểm tra lại, đóng lỗi',
   DEFECT_VOID: 'Huỷ lỗi ghi nhầm',
@@ -257,3 +258,24 @@ export const RESULT_TYPE: Record<string, string> = {
   MEASURE: 'Giá trị đo',
   BOTH: 'Giá trị đo + Đạt/Không đạt',
 };
+
+// ───── Quản lý lỗi (giai đoạn 5) ─────
+export const DEFECT_STATUS: Record<string, StatusDef> = {
+  NEW: { label: 'Mới phát hiện', tone: 'red' },
+  REPORTED: { label: 'Đã báo cáo', tone: 'amber' },
+  IN_PROGRESS: { label: 'Đang khắc phục', tone: 'blue' },
+  AWAITING_RECHECK: { label: 'Chờ kiểm tra lại', tone: 'violet' },
+  FIXED: { label: 'Đã khắc phục', tone: 'teal' },
+  CLOSED: { label: 'Đóng lỗi', tone: 'green' },
+  VOIDED: { label: 'Đã huỷ', tone: 'gray' },
+};
+
+export const DEFECT_SOURCE: Record<string, StatusDef> = {
+  INTERNAL: { label: 'Nội bộ', tone: 'slate' },
+  SUPERVISOR: { label: 'Tư vấn giám sát', tone: 'blue' },
+  INVESTOR: { label: 'Chủ đầu tư', tone: 'violet' },
+  SUSPECT_LOT: { label: 'Lô vật tư nghi vấn', tone: 'amber' },
+};
+
+/** Tông màu theo mã mức độ lỗi (tên hiển thị lấy từ danh mục). */
+export const SEVERITY_TONE: Record<string, Tone> = { CRITICAL: 'red', MAJOR: 'amber', MINOR: 'slate' };

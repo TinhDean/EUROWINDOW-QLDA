@@ -115,6 +115,7 @@ model Organization {
   documentScopes            DocumentScope[]
   materialInspections       MaterialInspection[]
   installationInspections   InstallationInspection[]
+  responsibleDefects        Defect[]
   investorProjects          Project[]                @relation("ProjectInvestor")
   generalContractorProjects Project[]                @relation("ProjectGeneralContractor")
   facadeContractorProjects  Project[]                @relation("ProjectFacadeContractor")
@@ -142,6 +143,7 @@ model User {
   notifications           Notification[]
   inspectedMaterials      MaterialInspection[]     @relation("MaterialInspector")
   installationInspections InstallationInspection[] @relation("InstallationInspector")
+  assignedDefects         Defect[]                 @relation("DefectAssignee")
 }
 
 model Project {
@@ -198,6 +200,7 @@ model Project {
   materialInspections     MaterialInspection[]
   checklistTemplates      ChecklistTemplate[]
   installationInspections InstallationInspection[]
+  defects                 Defect[]
 }
 
 model ProjectMember {
@@ -309,6 +312,8 @@ model Category {
   checklistTemplates      ChecklistTemplate[]      @relation("TemplateWorkItem")
   installationInspections InstallationInspection[] @relation("InspectionWorkItem")
   installationsByWorkType InstallationInspection[] @relation("InspectionWorkType")
+  defectsByType           Defect[]                 @relation("DefectType")
+  defectsBySeverity       Defect[]                 @relation("DefectSeverity")
 
   @@unique([type, code])
 }
@@ -369,7 +374,8 @@ model ProductPosition {
   voidedAt    DateTime?
   voidReason  String?
 
-  rounds InspectionRound[]
+  rounds  InspectionRound[]
+  defects Defect[]
 
   @@unique([projectId, code])
   @@index([projectId, blockId, floorId])
@@ -986,7 +992,8 @@ model InspectionRound {
   createdById     String?
   updatedAt       DateTime               @updatedAt
 
-  items InspectionItem[]
+  items   InspectionItem[]
+  defects Defect[]
 
   @@unique([inspectionId, positionId, roundNo])
   @@index([positionId])
@@ -1007,4 +1014,99 @@ model InspectionItem {
   updatedAt      DateTime              @updatedAt
 
   @@unique([roundId, templateItemId])
+}
+
+// ───────────────────────── Giai đoạn 5: Quản lý lỗi và khắc phục ─────────────────────────
+
+// Trạng thái lỗi (mục 7.3). "Đã khắc phục" chỉ đặt sau khi QA/QC kiểm tra lại Đạt.
+enum DefectStatus {
+  NEW // Mới phát hiện
+  REPORTED // Đã báo cáo (đã giao đơn vị, người xử lý, hạn)
+  IN_PROGRESS // Đang khắc phục
+  AWAITING_RECHECK // Chờ kiểm tra lại
+  FIXED // Đã khắc phục (QA/QC kiểm tra lại đạt)
+  CLOSED // Đóng lỗi
+  VOIDED // Huỷ (ghi nhận nhầm)
+}
+
+// Nguồn phát hiện
+enum DefectSource {
+  INTERNAL // Nội bộ
+  SUPERVISOR // Tư vấn giám sát
+  INVESTOR // Chủ đầu tư
+  SUSPECT_LOT // Lô vật tư nghi vấn
+}
+
+model Defect {
+  id                String           @id @default(uuid())
+  projectId         String
+  project           Project          @relation(fields: [projectId], references: [id])
+  code              String // LO-0001
+  positionId        String
+  position          ProductPosition  @relation(fields: [positionId], references: [id])
+  // Phiếu và lần kiểm tra phát hiện lỗi; tiêu chí checklist không đạt (nếu có)
+  inspectionId      String?
+  roundId           String?
+  round             InspectionRound? @relation(fields: [roundId], references: [id])
+  templateItemId    String?
+  source            DefectSource     @default(INTERNAL)
+  typeId            String?
+  type              Category?        @relation("DefectType", fields: [typeId], references: [id])
+  severityId        String
+  severity          Category         @relation("DefectSeverity", fields: [severityId], references: [id])
+  locationNote      String? // Mô tả điểm lỗi trên sản phẩm
+  description       String
+  measuredValue     Float?
+  cause             String?
+  responsibleOrgId  String? // Đơn vị chịu trách nhiệm: đội thi công, nhà cung cấp...
+  responsibleOrg    Organization?    @relation(fields: [responsibleOrgId], references: [id])
+  responsibleText   String? // Khi đơn vị chưa có trong danh mục (ví dụ bên xây dựng)
+  assigneeId        String? // Người phụ trách xử lý
+  assignee          User?            @relation("DefectAssignee", fields: [assigneeId], references: [id])
+  detectedAt        DateTime         @default(now())
+  dueDate           DateTime?
+  fixMeasure        String? // Biện pháp khắc phục
+  fixReportedAt     DateTime?
+  fixReportedById   String?
+  fixCount          Int              @default(0) // Số lần phải khắc phục lại
+  lastRecheckAt     DateTime?
+  lastRecheckById   String?
+  lastRecheckResult String? // PASS | FAIL
+  blocksSubmission  Boolean          @default(false) // Chặn trình tư vấn — tự bật với mức Nghiêm trọng
+  pinX              Float? // Ghim trên mặt bằng tầng (giai đoạn sau)
+  pinY              Float?
+  status            DefectStatus     @default(NEW)
+  statusAt          DateTime         @default(now())
+  closedAt          DateTime?
+  closedById        String?
+  overdueNotifiedAt DateTime? // Đã gửi thông báo quá hạn
+  createdAt         DateTime         @default(now())
+  createdById       String?
+  updatedAt         DateTime         @updatedAt
+  updatedById       String?
+  voidedAt          DateTime?
+  voidReason        String?
+
+  rechecks DefectRecheck[]
+
+  @@unique([projectId, code])
+  @@index([projectId, status])
+  @@index([positionId])
+  @@index([roundId])
+  @@index([projectId, dueDate])
+}
+
+// Lịch sử kiểm tra lại của từng lỗi
+model DefectRecheck {
+  id            String   @id @default(uuid())
+  defectId      String
+  defect        Defect   @relation(fields: [defectId], references: [id], onDelete: Cascade)
+  no            Int
+  result        String // PASS | FAIL
+  note          String?
+  checkedById   String?
+  checkedByName String?
+  checkedAt     DateTime @default(now())
+
+  @@index([defectId])
 }

@@ -37,6 +37,29 @@ const getInsp = (id: string) => qaqc.get(`${base()}/installation-inspections/${i
 const roundsOf = async (id: string, positionId: string) => (await getInsp(id)).body.inspection.rounds.filter((r: { positionId: string }) => r.positionId === positionId);
 const sign = (id: string, signRole: string) => qaqc.upload(`${base()}/installation-inspections/${id}/signatures`).field('payload', JSON.stringify({ signerName: `Ký ${signRole}`, signRole, signedAt: today }));
 const position = async (id: string) => (await qaqc.get(`${base()}/positions/${id}`)).body.position;
+let severityMajor: string;
+let gsUserId: string;
+
+/** Ghi lỗi cho một lần kiểm tra (giai đoạn 5: "Không đạt" phải có lỗi được ghi nhận). */
+async function recordDefect(u: Api, positionId: string, roundId: string, source = 'INTERNAL') {
+  const r = await u
+    .upload(`${base()}/defects`)
+    .field('payload', JSON.stringify({ positionId, roundId, source, severityId: severityMajor, description: 'Khung lệch, thiếu vít' }))
+    .attach('files', png, { filename: 'loi.png', contentType: 'image/png' });
+  expect(r.status).toBe(201);
+  return r.body.id as string;
+}
+const defectAct = (u: Api, id: string, payload: object, file = false) => {
+  const x = u.upload(`${base()}/defects/${id}/transition`).field('payload', JSON.stringify(payload));
+  return file ? x.attach('files', png, { filename: 'sau-khac-phuc.png', contentType: 'image/png' }) : x;
+};
+/** Lỗi đi tới "Chờ kiểm tra lại": giao việc → bắt đầu → báo đã khắc phục (có ảnh). */
+async function fixDefect(id: string) {
+  expect((await qaqc.put(`${base()}/defects/${id}`, { responsibleText: 'Đội thi công 1', assigneeId: gsUserId, dueDate: today })).status).toBe(200);
+  expect((await defectAct(qaqc, id, { action: 'REPORT' })).status).toBe(200);
+  expect((await defectAct(cht, id, { action: 'START' })).status).toBe(200);
+  expect((await defectAct(gs, id, { action: 'SUBMIT_FIX', fixMeasure: 'Căn chỉnh, bổ sung vít' }, true)).status).toBe(200);
+}
 
 /** Điền đủ checklist một lần kiểm tra (đạt hết, hoặc làm một tiêu chí không đạt). */
 async function fillRound(round: { id: string; items: { id: string; templateItemId: string }[] }, failFirst = false) {
@@ -58,6 +81,8 @@ beforeAll(async () => {
   await qaqc.post(`${base()}/imports/commit`, { attachmentId: pv.body.attachmentId });
   positions = (await qaqc.get(`${base()}/positions`)).body.items;
   drawingVid = (await approvedDoc('SD-CUA-01', 'SD')).vid;
+  severityMajor = (await qaqc.get('/api/categories?type=DEFECT_SEVERITY')).body.items.find((c: { code: string }) => c.code === 'MAJOR').id;
+  gsUserId = (await admin.get('/api/users?pageSize=100')).body.items.find((u: { email: string }) => u.email === 'gs@eurowindow.local').id;
   specVid = (await approvedDoc('CDKT-01', 'SPEC')).vid;
 });
 
@@ -143,12 +168,15 @@ describe('[Điều kiện hoàn thành] một vị trí đi hết luồng từ C
     await fillRound(r1, true);
     expect((await gs.post(`${base()}/inspection-rounds/${r1.id}/conclude`, { result: 'FAIL', confirm: true })).status).toBe(403);
     expect((await qaqc.post(`${base()}/inspection-rounds/${r1.id}/conclude`, { result: 'PASS', confirm: true })).body.missing.map((m: { code: string }) => m.code)).toContain('mustPassFailed');
+    // Chưa ghi lỗi → không kết luận Không đạt được (giai đoạn 5)
+    expect((await qaqc.post(`${base()}/inspection-rounds/${r1.id}/conclude`, { result: 'FAIL', confirm: true })).body.missing.map((m: { code: string }) => m.code)).toContain('noDefect');
+    const defect1 = await recordDefect(gs, pos.id, r1.id);
     expect((await qaqc.post(`${base()}/inspection-rounds/${r1.id}/conclude`, { result: 'FAIL', confirm: true })).status).toBe(200);
     expect((await position(pos.id)).qualityStatus).toBe('FAILED_NEEDS_FIX');
 
-    // Khắc phục: bắt buộc ảnh sau khắc phục
+    // Báo khắc phục vị trí: mọi lỗi của lần kiểm tra phải ở "Chờ kiểm tra lại"
     expect((await cht.post(`${base()}/inspection-rounds/${r1.id}/report-fix`, { fixNote: 'Căn chỉnh khung, bổ sung vít' })).status).toBe(422);
-    await photo(cht, 'inspection_round', r1.id, 'AFTER_FIX');
+    await fixDefect(defect1);
     expect((await cht.post(`${base()}/inspection-rounds/${r1.id}/report-fix`, { fixNote: 'Căn chỉnh khung, bổ sung vít' })).status).toBe(200);
     expect((await position(pos.id)).qualityStatus).toBe('FIXED_AWAITING_RECHECK');
 
@@ -161,6 +189,9 @@ describe('[Điều kiện hoàn thành] một vị trí đi hết luồng từ C
     expect(r2.prevRoundId).toBe(r1.id);
     await fillRound(r2);
     expect((await qaqc.post(`${base()}/inspection-rounds/${r2.id}/conclude`, { result: 'PASS', confirm: false })).status).toBe(422);
+    // Lỗi của lần 1 chưa được QA/QC kiểm tra lại đạt → lần 2 chưa Đạt được
+    expect((await qaqc.post(`${base()}/inspection-rounds/${r2.id}/conclude`, { result: 'PASS', confirm: true })).body.missing.map((m: { code: string }) => m.code)).toContain('prevDefectsOpen');
+    expect((await defectAct(qaqc, defect1, { action: 'RECHECK', recheckResult: 'PASS' })).status).toBe(200);
     expect((await qaqc.post(`${base()}/inspection-rounds/${r2.id}/conclude`, { result: 'PASS', confirm: true })).status).toBe(200);
     expect((await position(pos.id)).qualityStatus).toBe('INTERNAL_PASSED');
 
@@ -179,8 +210,10 @@ describe('[Điều kiện hoàn thành] một vị trí đi hết luồng từ C
     expect((await qaqc.post(`${base()}/installation-inspections/${S}/submit`, { submittedAt: today })).status).toBe(200);
     expect((await position(pos.id)).qualityStatus).toBe('SUBMITTED_TO_SUPERVISOR');
     let [s1] = await roundsOf(S, pos.id);
-    // Thiếu biên bản có chữ ký tư vấn → bị chặn
-    expect((await qaqc.upload(`${base()}/inspection-rounds/${s1.id}/supervisor-result`).field('payload', JSON.stringify({ result: 'FAIL', note: 'Chỉnh khe hở' }))).status).toBe(422);
+    // Thiếu biên bản có chữ ký tư vấn và chưa ghi yêu cầu thành lỗi → bị chặn
+    const blockedSup = await qaqc.upload(`${base()}/inspection-rounds/${s1.id}/supervisor-result`).field('payload', JSON.stringify({ result: 'FAIL', note: 'Chỉnh khe hở' }));
+    expect(blockedSup.body.missing.map((m: { code: string }) => m.code)).toEqual(expect.arrayContaining(['supervisorDoc', 'noSupervisorDefect']));
+    const supDefect = await recordDefect(qaqc, pos.id, s1.id, 'SUPERVISOR');
     const fail = await qaqc
       .upload(`${base()}/inspection-rounds/${s1.id}/supervisor-result`)
       .field('payload', JSON.stringify({ result: 'FAIL', note: 'Chỉnh khe hở gioăng' }))
@@ -189,8 +222,9 @@ describe('[Điều kiện hoàn thành] một vị trí đi hết luồng từ C
     expect((await position(pos.id)).qualityStatus).toBe('SUPERVISOR_REQUESTED_FIX');
     // Chưa kiểm tra lại đạt → không trình lại được
     expect((await qaqc.post(`${base()}/inspection-rounds/${s1.id}/resubmit`, { submittedAt: today })).status).toBe(422);
-    await photo(gs, 'inspection_round', s1.id, 'AFTER_FIX');
+    await fixDefect(supDefect);
     expect((await gs.post(`${base()}/inspection-rounds/${s1.id}/report-fix`, { fixNote: 'Chỉnh khe hở gioăng' })).status).toBe(200);
+    expect((await defectAct(qaqc, supDefect, { action: 'RECHECK', recheckResult: 'PASS' })).status).toBe(200);
     expect((await qaqc.post(`${base()}/inspection-rounds/${s1.id}/recheck`)).status).toBe(201);
     const check = (await roundsOf(S, pos.id))[1];
     expect(check).toMatchObject({ roundNo: 2, kind: 'CHECK' });
