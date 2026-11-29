@@ -5,6 +5,7 @@
  */
 import { PrismaClient, type CategoryType, type ProjectRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { applySampleProgress } from './sample-progress.js';
 
 const prisma = new PrismaClient();
 
@@ -216,6 +217,8 @@ async function main() {
       });
     }
   }
+  const progressed = await applySampleProgress(prisma);
+  if (progressed) console.log(`Đã gán tiến độ mẫu cho ${progressed} vị trí`);
   console.log('Seed xong. Admin: admin@eurowindow.local /', adminPassword, '— người dùng mẫu: mật khẩu', demoPassword);
 }
 
