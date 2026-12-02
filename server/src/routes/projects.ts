@@ -129,28 +129,35 @@ p.get('/stats', async (req, res) => {
   // Bộ lọc chung của Dashboard: Block, tầng, hạng mục (áp cho vị trí) + khoảng ngày (áp cho phiếu, lỗi, hồ sơ)
   const f = parseReportFilter(req.query as Record<string, unknown>);
   const where = positionScope(projectId, f);
-  const [total, areas, bySite, byConstruction, byQuality, bySign, blocks, floors, statuses, blockRows] = await Promise.all([
-    prisma.productPosition.count({ where }),
+  // MỘT groupBy theo (Block × 4 nhóm trạng thái) thay cho tải từng vị trí: vài trăm tổ hợp thay vì hàng nghìn dòng.
+  // Từ đó suy ra tổng, đếm theo từng nhóm trạng thái và nhóm tiến độ theo Block.
+  // Nhóm tiến độ toàn dự án vẫn đếm bằng CHÍNH điều kiện lọc của danh sách (PROGRESS_WHERE) → luôn khớp khi bấm vào.
+  const [combos, areas, blocks, floors, blockRows, progressCounts] = await Promise.all([
+    prisma.productPosition.groupBy({ by: ['blockId', 'siteStatus', 'constructionStatus', 'qualityStatus', 'signStatus'], where, _count: true }),
     prisma.area.count({ where: { projectId, ...(f.blockId ? { blockId: f.blockId } : {}), ...(f.floorId ? { floorId: f.floorId } : {}) } }),
-    prisma.productPosition.groupBy({ by: ['siteStatus'], where, _count: true }),
-    prisma.productPosition.groupBy({ by: ['constructionStatus'], where, _count: true }),
-    prisma.productPosition.groupBy({ by: ['qualityStatus'], where, _count: true }),
-    prisma.productPosition.groupBy({ by: ['signStatus'], where, _count: true }),
     prisma.block.count({ where: { projectId } }),
     prisma.floor.count({ where: { projectId, ...(f.blockId ? { blockId: f.blockId } : {}) } }),
-    prisma.productPosition.findMany({ where, select: { blockId: true, siteStatus: true, constructionStatus: true, qualityStatus: true, signStatus: true } }),
     prisma.block.findMany({ where: { projectId }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, name: true } }),
+    Promise.all(PROGRESS_KEYS.map((k) => prisma.productPosition.count({ where: { AND: [where, PROGRESS_WHERE[k]] } }))),
   ]);
-  // Đếm theo nhóm tiến độ bằng CHÍNH điều kiện lọc mà danh sách dùng (PROGRESS_WHERE) → luôn khớp khi bấm vào
-  const progressCounts = await Promise.all(PROGRESS_KEYS.map((k) => prisma.productPosition.count({ where: { AND: [where, PROGRESS_WHERE[k]] } })));
   const progress = Object.fromEntries(PROGRESS_KEYS.map((k, i) => [k, progressCounts[i]]));
-  const toMap = <K extends string>(rows: { _count: number }[], key: K) => Object.fromEntries(rows.map((r) => [(r as unknown as Record<K, string>)[key], r._count]));
+  const site: Record<string, number> = {};
+  const construction: Record<string, number> = {};
+  const quality: Record<string, number> = {};
+  const sign: Record<string, number> = {};
   const byBlockProgress = new Map<string, Record<string, number>>();
-  for (const p of statuses) {
-    const m = byBlockProgress.get(p.blockId) ?? {};
-    const k = progressOf(p);
-    m[k] = (m[k] ?? 0) + 1;
-    byBlockProgress.set(p.blockId, m);
+  let total = 0;
+  for (const c of combos) {
+    const n = c._count;
+    total += n;
+    site[c.siteStatus] = (site[c.siteStatus] ?? 0) + n;
+    construction[c.constructionStatus] = (construction[c.constructionStatus] ?? 0) + n;
+    quality[c.qualityStatus] = (quality[c.qualityStatus] ?? 0) + n;
+    sign[c.signStatus] = (sign[c.signStatus] ?? 0) + n;
+    const m = byBlockProgress.get(c.blockId) ?? {};
+    const k = progressOf(c);
+    m[k] = (m[k] ?? 0) + n;
+    byBlockProgress.set(c.blockId, m);
   }
   const [documents, materials, installation, defects] = await Promise.all([
     documentStats(projectId, req.ctx!.project, f),
@@ -170,10 +177,10 @@ p.get('/stats', async (req, res) => {
     floors,
     completed: progress.COMPLETED,
     progress,
-    site: toMap(bySite, 'siteStatus'),
-    construction: toMap(byConstruction, 'constructionStatus'),
-    quality: toMap(byQuality, 'qualityStatus'),
-    sign: toMap(bySign, 'signStatus'),
+    site,
+    construction,
+    quality,
+    sign,
     byBlock: blockRows.filter((b) => !f.blockId || b.id === f.blockId).map((b) => ({ ...b, progress: byBlockProgress.get(b.id) ?? {} })),
   });
 });

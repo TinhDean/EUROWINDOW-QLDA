@@ -6,5 +6,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: { '/api': 'http://localhost:4000' },
+    // Trang hướng dẫn đọc thẳng các file .md ở thư mục gốc repo (một nguồn nội dung duy nhất)
+    fs: { allow: ['..'] },
   },
 });

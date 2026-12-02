@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import {
   AlertOctagon,
   BarChart3,
+  BookOpen,
   Building2,
   ChevronRight,
   ClipboardCheck,
@@ -49,6 +50,7 @@ const NAV: NavItem[] = [
   { to: '/categories', label: 'Danh mục', icon: <ListChecks className="h-4 w-4" /> },
   { to: '/users', label: 'Người dùng', icon: <Users className="h-4 w-4" />, adminOnly: true },
   { to: '/settings', label: 'Cài đặt', icon: <Settings className="h-4 w-4" /> },
+  { to: '/huong-dan-su-dung', label: 'Hướng dẫn sử dụng', icon: <BookOpen className="h-4 w-4" /> },
 ];
 
 const CRUMBS: Record<string, string> = {
@@ -63,6 +65,8 @@ const CRUMBS: Record<string, string> = {
   categories: 'Danh mục',
   users: 'Người dùng',
   settings: 'Cài đặt',
+  'huong-dan-su-dung': 'Hướng dẫn sử dụng',
+  'huong-dan-chay-thu': 'Hướng dẫn chạy thử',
 };
 
 function NavLinkItem({ item, onNavigate }: { item: NavItem; onNavigate: () => void }) {

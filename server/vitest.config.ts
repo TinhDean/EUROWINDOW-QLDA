@@ -9,7 +9,6 @@ export default defineConfig({
     globalSetup: ['tests/globalSetup.ts'],
     env: {
       DATABASE_URL: 'postgresql://eurowindow:eurowindow@localhost:5433/eurowindow?schema=test',
-      STORAGE_DIR: './storage-test',
       JWT_SECRET: 'test-secret-test-secret-test-secret',
     },
   },

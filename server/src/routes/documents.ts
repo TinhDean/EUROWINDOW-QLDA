@@ -1,5 +1,4 @@
 import { Router, type Request } from 'express';
-import path from 'node:path';
 import { z } from 'zod';
 import { ApprovalGroup, DocumentStatus, type Prisma } from '@prisma/client';
 import { prisma } from '../db.js';
@@ -7,7 +6,6 @@ import { requirePerm } from '../middleware/auth.js';
 import { logActivity, recordStatusChange } from '../lib/audit.js';
 import { optionalDate, optionalString, pagination, param, q } from '../lib/http.js';
 import { badRequest, blocked, conflict, forbidden, notFound } from '../lib/errors.js';
-import { ALLOWED_EXT, ALLOWED_MIME, storage } from '../lib/storage.js';
 import { formOnly } from '../lib/upload.js';
 import {
   STATUS_LABEL,
@@ -433,25 +431,6 @@ const transitionSchema = z.object({
   confirm: z.boolean().optional(),
 });
 
-/**
- * Ghi file vào kho TRƯỚC khi mở transaction (không giữ transaction trong lúc ghi đĩa);
- * nếu transaction lỗi thì gọi removeStored để không để lại file mồ côi.
- */
-async function storeFiles(files: Express.Multer.File[]) {
-  const out: { file: Express.Multer.File; key: string }[] = [];
-  try {
-    for (const file of files) out.push({ file, key: await storage.put(file.buffer, file.originalname) });
-  } catch (e) {
-    await removeStored(out);
-    throw e;
-  }
-  return out;
-}
-
-async function removeStored(stored: { key: string }[]) {
-  await Promise.all(stored.map((s) => storage.remove(s.key).catch(() => undefined)));
-}
-
 /** Đọc dữ liệu JSON gửi kèm file (trường "payload" của multipart) hoặc body JSON thường. */
 function parsePayload(req: Request): unknown {
   if (typeof req.body?.payload !== 'string') return req.body;
@@ -472,17 +451,11 @@ function requireAnyTransitionPermission(req: Request, _res: unknown, next: () =>
   next();
 }
 
-const FILE_KIND: Record<DocumentAction, string> ={ SIGN: 'SIGNED', SUBMIT: 'OTHER', APPROVE: 'APPROVED', REJECT: 'COMMENT', VOID: 'OTHER', CORRECT: 'OTHER' };
-
 documentsRouter.post('/document-versions/:vid/transition', requireAnyTransitionPermission, formOnly, async (req, res) => {
   const vid = param(req, 'vid');
   const ctx = req.ctx!;
   const projectId = ctx.project.id;
   const input = transitionSchema.parse(parsePayload(req));
-  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
-  for (const f of files) {
-    if (!ALLOWED_EXT.has(path.extname(f.originalname).toLowerCase()) || !ALLOWED_MIME.has(f.mimetype)) throw badRequest(`Định dạng không được hỗ trợ: ${f.originalname}`);
-  }
 
   const v = await prisma.documentVersion.findFirst({ where: { id: vid, projectId }, include: { document: true } });
   if (!v) throw notFound('Không tìm thấy revision');
@@ -540,7 +513,6 @@ documentsRouter.post('/document-versions/:vid/transition', requireAnyTransitionP
   }
 
   const userId = req.user!.id;
-  const stored = await storeFiles(files);
   const result = await prisma
     .$transaction(async (tx) => {
     const now = new Date();
@@ -549,15 +521,6 @@ documentsRouter.post('/document-versions/:vid/transition', requireAnyTransitionP
     const guard = await tx.documentVersion.updateMany({ where: { id: vid, status: v.status }, data: { status: to, statusAt: now, updatedById: userId } });
     if (guard.count === 0) throw conflict('Revision vừa được người khác cập nhật. Vui lòng tải lại trang để xem trạng thái mới nhất.');
 
-    const attachments = [];
-    for (const s of stored) {
-      attachments.push(
-        await tx.attachment.create({
-          data: { projectId, entityType: 'document_version', entityId: vid, kind: FILE_KIND[action], fileName: s.file.originalname, mimeType: s.file.mimetype, size: s.file.size, storageKey: s.key, createdById: userId },
-        }),
-      );
-    }
-    const firstFile = attachments[0]?.id ?? null;
     const data: Prisma.DocumentVersionUpdateInput = { updatedById: userId };
     let note: string | null = null;
 
@@ -575,11 +538,10 @@ documentsRouter.post('/document-versions/:vid/transition', requireAnyTransitionP
             signRole: input.signerRole!,
             signedAt: input.signedAt!,
             method: input.signMethod ?? 'WET_SCAN',
-            attachmentId: firstFile,
             recordedById: userId,
           },
         });
-        note = `Ký: ${input.signerName} (${SIGN_ROLES[input.signerRole!] ?? input.signerRole})${files.length ? '' : ' — chưa đính file đã ký'}`;
+        note = `Ký: ${input.signerName} (${SIGN_ROLES[input.signerRole!] ?? input.signerRole})`;
         break;
       case 'SUBMIT':
         Object.assign(data, {
@@ -642,7 +604,7 @@ documentsRouter.post('/document-versions/:vid/transition', requireAnyTransitionP
     const updated = await tx.documentVersion.update({ where: { id: vid }, data });
     await recordStatusChange(
       req,
-      { projectId, entityType: 'document_version', entityId: vid, field: 'status', from: v.status, to, note, attachmentId: firstFile, isCorrection: action === 'CORRECT' },
+      { projectId, entityType: 'document_version', entityId: vid, field: 'status', from: v.status, to, note, isCorrection: action === 'CORRECT' },
       tx,
     );
 
@@ -713,10 +675,6 @@ documentsRouter.post('/document-versions/:vid/transition', requireAnyTransitionP
       tx,
     );
     return { version: updated, superseded: affected };
-    })
-    .catch(async (e) => {
-      await removeStored(stored);
-      throw e;
     });
   res.json(result);
 });
@@ -742,25 +700,12 @@ documentsRouter.post('/document-versions/:vid/signatures', requirePerm('DOCUMENT
   if (!v) throw notFound();
   if (v.document.voidedAt) throw conflict('Hồ sơ đã bị huỷ');
   if (['UNSIGNED', 'VOIDED', 'SUPERSEDED'].includes(v.status)) throw conflict('Chỉ bổ sung chữ ký cho revision đã ký và còn hiệu lực xử lý');
-  const f = req.file;
-  if (f && (!ALLOWED_EXT.has(path.extname(f.originalname).toLowerCase()) || !ALLOWED_MIME.has(f.mimetype))) throw badRequest('Định dạng file không được hỗ trợ');
-  const stored = await storeFiles(f ? [f] : []);
   const sig = await prisma.$transaction(async (tx) => {
-    let attachmentId: string | null = null;
-    if (stored[0]) {
-      const s = stored[0];
-      attachmentId = (
-        await tx.attachment.create({ data: { projectId, entityType: 'document_version', entityId: vid, kind: 'SIGNED', fileName: s.file.originalname, mimeType: s.file.mimetype, size: s.file.size, storageKey: s.key, createdById: req.user!.id } })
-      ).id;
-    }
     const s = await tx.signature.create({
-      data: { projectId, entityType: 'document_version', entityId: vid, signerName: data.signerName, signerUserId: data.signerUserId ?? null, organization: data.organization ?? null, signRole: data.signRole, signedAt: data.signedAt!, method: data.method, note: data.note ?? null, attachmentId, recordedById: req.user!.id },
+      data: { projectId, entityType: 'document_version', entityId: vid, signerName: data.signerName, signerUserId: data.signerUserId ?? null, organization: data.organization ?? null, signRole: data.signRole, signedAt: data.signedAt!, method: data.method, note: data.note ?? null, recordedById: req.user!.id },
     });
     await logActivity(req, { action: 'SIGN', entityType: 'document_version', entityId: vid, summary: `Ghi nhận chữ ký ${data.signerName} (${SIGN_ROLES[data.signRole] ?? data.signRole}) cho ${v.document.code} Rev.${v.revision}`, after: data }, tx);
     return s;
-  }).catch(async (e) => {
-    await removeStored(stored);
-    throw e;
   });
   res.status(201).json(sig);
 });

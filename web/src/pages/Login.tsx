@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { Building2 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { Button, ErrorBox, Field } from '../components/ui';
+import { GUIDE_PATHS } from './public/paths';
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -24,7 +26,7 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-brand-900 via-brand-800 to-brand-700 px-4">
+    <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center py-10 bg-gradient-to-br from-brand-900 via-brand-800 to-brand-700 px-4">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex items-center justify-center gap-3 text-white">
           <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-white/10">
@@ -48,6 +50,11 @@ export function LoginPage() {
             Đăng nhập
           </Button>
         </form>
+        <p className="mt-4 text-center text-xs text-brand-100">
+          Lần đầu sử dụng? Xem{' '}
+          <Link to={GUIDE_PATHS.user} className="font-semibold text-white underline-offset-2 hover:underline">hướng dẫn sử dụng</Link> hoặc{' '}
+          <Link to={GUIDE_PATHS.trial} className="font-semibold text-white underline-offset-2 hover:underline">chạy thử một Block</Link>.
+        </p>
       </div>
     </div>
   );

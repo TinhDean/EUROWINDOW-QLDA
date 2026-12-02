@@ -22,7 +22,13 @@ import { DefectDetailPage } from './pages/defects/DefectDetail';
 import { DefectsPrintPage } from './pages/defects/DefectsPrint';
 import { ReportsPage } from './pages/Reports';
 import { InstallationMinutesPrintPage } from './pages/installation/InstallationMinutesPrint';
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
+import { PublicLayout } from './pages/public/PublicLayout';
+import { GUIDE_PATHS } from './pages/public/paths';
+
+// Giới thiệu và hướng dẫn tải lười: trang đăng nhập không phải tải kèm nội dung tài liệu
+const IntroPage = lazy(() => import('./pages/public/IntroPage').then((m) => ({ default: m.IntroPage })));
+const GuidePage = lazy(() => import('./pages/public/GuidePage').then((m) => ({ default: m.GuidePage })));
 
 /** Trang cần có dự án đang chọn. */
 function NeedProject({ children }: { children: ReactNode }) {
@@ -40,7 +46,14 @@ export function App() {
   if (!user) {
     return (
       <Routes>
-        <Route path="*" element={<LoginPage />} />
+        {/* Bốn mục trước khi đăng nhập; trang chính (/) và mọi đường dẫn khác là Đăng nhập —
+            mở link sâu (ví dụ /defects/…) thì đăng nhập xong ở lại đúng trang đó */}
+        <Route element={<PublicLayout />}>
+          <Route path="gioi-thieu" element={<IntroPage />} />
+          <Route path={GUIDE_PATHS.user.slice(1)} element={<GuidePage doc="user" />} />
+          <Route path={GUIDE_PATHS.trial.slice(1)} element={<GuidePage doc="trial" />} />
+          <Route path="*" element={<LoginPage />} />
+        </Route>
       </Routes>
     );
   }
@@ -66,6 +79,10 @@ export function App() {
         <Route path="categories" element={<CategoriesPage />} />
         <Route path="users" element={user.isAdmin ? <UsersPage /> : <Navigate to="/" replace />} />
         <Route path="settings" element={<SettingsPage />} />
+        {/* Đã đăng nhập vẫn đọc được hướng dẫn (link gửi cho nhau không bị "không tìm thấy") */}
+        <Route path={GUIDE_PATHS.user.slice(1)} element={<Suspense fallback={<Spinner />}><GuidePage doc="user" /></Suspense>} />
+        <Route path={GUIDE_PATHS.trial.slice(1)} element={<Suspense fallback={<Spinner />}><GuidePage doc="trial" /></Suspense>} />
+        <Route path="gioi-thieu" element={<Navigate to="/" replace />} />
         <Route path="*" element={<EmptyState title="Không tìm thấy trang" />} />
       </Route>
     </Routes>

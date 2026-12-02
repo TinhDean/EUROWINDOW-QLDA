@@ -7,7 +7,7 @@
 | Frontend | React 18 + TypeScript + Vite + Tailwind CSS + TanStack Query (`web/`) |
 | Backend | Node.js + Express 5 + TypeScript + Prisma (`server/`) |
 | Database | PostgreSQL 16 (Docker, cổng 5433) |
-| File | Lưu đĩa cục bộ qua lớp `FileStorage` (`server/src/lib/storage.ts`), thay được bằng kho tương thích S3 |
+| File | Không lưu file — hồ sơ, ảnh, biên bản đã ký do người dùng tự lưu bên ngoài; server từ chối file gửi kèm |
 
 ## Chạy môi trường phát triển
 
@@ -36,6 +36,37 @@ Tài khoản seed (đổi mật khẩu sau khi đăng nhập):
 npm test     # chạy trên schema "test" riêng; chỉ migrate + seed, không xoá dữ liệu
 ```
 
+Hướng dẫn sử dụng đầy đủ theo nghiệp vụ và theo từng vai trò: [HUONG-DAN-SU-DUNG.md](HUONG-DAN-SU-DUNG.md). Chạy thử nhanh một Block: [HUONG-DAN-CHAY-THU.md](HUONG-DAN-CHAY-THU.md).
+
+## Sao lưu và khôi phục
+
+Hệ thống không lưu file nên **chỉ cần sao lưu database**. Script dùng `pg_dump` / `pg_restore` chạy bên trong container Docker, máy không cần cài PostgreSQL.
+
+```bash
+cd server
+npm run backup                 # tạo backups/eurowindow-<ngày-giờ>.dump + biên bản .json (số dòng từng bảng); giữ 14 bản gần nhất
+npm run backup:list
+npm run backup:verify          # khôi phục thử bản mới nhất vào DB nháp, so số dòng từng bảng, rồi xoá DB nháp
+npm run backup:restore -- ../backups/<file>.dump                        # khôi phục ra DB "eurowindow_restore" để xem lại
+npm run backup:restore -- ../backups/<file>.dump --target eurowindow --yes   # GHI ĐÈ DB chính (dừng API trước; tự sao lưu trạng thái hiện tại trước khi ghi đè)
+```
+
+- Biến môi trường: `BACKUP_DIR` (nên trỏ ra ổ khác / thư mục đồng bộ đám mây), `BACKUP_KEEP` (mặc định 14), `PG_CONTAINER` (để trống nếu dùng `pg_dump` cài trên máy).
+- Sao lưu tự động hằng ngày trên Windows (Task Scheduler), ví dụ 22:00:
+  `schtasks /Create /SC DAILY /ST 22:00 /TN "EuroWindow backup" /TR "cmd /c cd /d E:\ForCV\EuroWindow\server && npm run backup >> ..\backups\backup.log 2>&1"`
+- Nên chạy `npm run backup:verify` định kỳ (ví dụ hằng tuần): bản sao lưu chỉ có giá trị khi khôi phục được.
+
+## Hiệu năng
+
+```bash
+cd server
+npm run perf:seed              # tạo dự án PERF: 3 Block × 40 tầng = 5.760 vị trí, ~4.300 lần kiểm tra, ~2.200 lỗi, ~25.000 dòng lịch sử
+npm run perf:bench             # đo các màn hình chính (ngưỡng: danh sách / Dashboard 500 ms, xuất Excel toàn dự án 5 giây)
+npx tsx prisma/perf-seed.ts --drop   # xoá dự án PERF
+```
+
+Kết quả đo trên dự án PERF (máy phát triển): Dashboard ~170 ms, ma trận Block × tầng ~40 ms, danh sách vị trí / lỗi 40–120 ms, thống kê lỗi ~130 ms, xem trước nhập 1.000 vị trí ~0,5 giây, xuất Excel 5.760 vị trí ~1,7 giây.
+
 ## Tiến độ theo kế hoạch triển khai
 
 > **Không lưu file trong hệ thống (quyết định 29/11/2026):** hồ sơ, ảnh hiện trường, biên bản đã ký, CO/CQ, văn bản tư vấn do người dùng tự lưu bên ngoài — web chỉ quản lý trạng thái và số liệu. Đã gỡ API/giao diện file đính kèm và mọi điều kiện "bắt buộc đính file"; server từ chối file gửi kèm (400). Vẫn giữ: xuất Excel (định dạng sẵn: tiêu đề, bộ lọc ghi bằng tên, ô trạng thái tô màu, dòng tổng cộng, khổ in A4 ngang), trang in biên bản HTML. **Thêm vị trí hàng loạt nhập trực tiếp trên web** (gõ hoặc dán từ Excel, tầng "1-10", khu vực "B1,B2") thay cho tải file Excel lên — vẫn có kiểm tra, xác nhận, hoàn tác.
@@ -46,7 +77,7 @@ npm test     # chạy trên schema "test" riêng; chỉ migrate + seed, không x
 - [x] **Giai đoạn 4** — Nghiệm thu lắp đặt: checklist mẫu theo hạng mục × công đoạn có phiên bản, mỗi tiêu chí bắt buộc nguồn (hồ sơ đã duyệt + điều mục), không có dung sai mặc định, chỉ gợi ý theo dung sai đã nhập (`server/src/lib/installationWorkflow.ts`); phiếu theo công đoạn cho một hoặc nhiều vị trí; mỗi lần kiểm tra là một bản ghi riêng; giá trị đo, ảnh theo tiêu chí (chụp từ điện thoại); khắc phục có ảnh sau khắc phục → kiểm tra lại; bảng chuyển trạng thái chất lượng mục 6.8; trình tư vấn, kết quả tư vấn kèm biên bản, trình lại; biên bản nội bộ / tư vấn và trạng thái ký của vị trí; tỷ lệ đạt lần đầu; checklist mẫu cho dự án A (`prisma/sample-checklists.ts`).
 - [x] **Giai đoạn 5** — Quản lý lỗi và khắc phục: lỗi gắn vị trí và lần kiểm tra, mức độ, loại, nguồn (nội bộ / tư vấn / chủ đầu tư / lô nghi vấn), hạn khắc phục mặc định theo mức độ của dự án, bảng chuyển trạng thái mục 7.3 (`server/src/lib/defectWorkflow.ts`), lịch sử kiểm tra lại, quá hạn + thông báo, tạo hàng loạt, chặn trình tư vấn khi còn lỗi chặn chưa đóng; nối vào nghiệm thu lắp đặt (Không đạt cần lỗi; báo khắc phục cần lỗi ở Chờ kiểm tra lại; lần kiểm tra lại Đạt cần lỗi lần trước đã khắc phục; tư vấn yêu cầu sửa ghi thành lỗi nguồn tư vấn); in danh sách lỗi theo đội / tầng; thống kê lỗi.
 - [x] **Giai đoạn 6** — Dashboard có bộ lọc Block / tầng / hạng mục / khoảng ngày (đồng bộ trên URL); bảy nhóm tiến độ vị trí, mỗi nhóm là đúng một điều kiện truy vấn dùng chung cho Dashboard và danh sách (`server/src/lib/progress.ts`) nên số luôn khớp khi bấm vào; biểu đồ SVG/CSS nhẹ (không thư viện); ma trận Block × tầng và lưới vị trí từng tầng; tỷ lệ đạt lần đầu / sau khắc phục / vật liệu; xuất Excel mọi danh sách theo bộ lọc, báo cáo tổng hợp theo Block–tầng, truy xuất lô (tạo khi tải, không lưu trên server); in biên bản nghiệm thu lắp đặt dạng HTML A4 (cần PDF thì dùng "Lưu thành PDF" của trình duyệt — không sinh PDF ở server); bộ lọc đã lưu theo người dùng.
-- [ ] Giai đoạn 7 — Kiểm thử toàn luồng, hiệu năng, backup
+- [x] **Giai đoạn 7** — Kiểm thử toàn luồng một Block chỉ với QA/QC và giám sát (`server/tests/phase7.test.ts`: nhập vị trí → hồ sơ → vật liệu → checklist → hiện trường → nghiệm thu nội bộ có lỗi và khắc phục → tư vấn yêu cầu sửa → trình lại → Hoàn thành; Dashboard = danh sách = ma trận; nhật ký chứng minh không vai trò nào khác phải vào); thông báo lỗi rõ ràng (400/401/403/404/422 kèm điều kiện còn thiếu); dữ liệu và công cụ đo hiệu năng, tối ưu Dashboard / thống kê lỗi / ma trận / xuất Excel; sao lưu, kiểm tra bản sao lưu và khôi phục có lưới an toàn; dọn mã lưu file còn sót; hướng dẫn chạy thử cho người dùng.
 
 ## Quy ước
 

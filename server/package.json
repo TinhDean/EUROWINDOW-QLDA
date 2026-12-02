@@ -12,7 +12,13 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma migrate reset --force",
-    "test": "vitest run"
+    "test": "vitest run",
+    "backup": "tsx scripts/db-backup.ts backup",
+    "backup:list": "tsx scripts/db-backup.ts list",
+    "backup:verify": "tsx scripts/db-backup.ts verify",
+    "backup:restore": "tsx scripts/db-backup.ts restore",
+    "perf:seed": "tsx prisma/perf-seed.ts",
+    "perf:bench": "tsx scripts/bench.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

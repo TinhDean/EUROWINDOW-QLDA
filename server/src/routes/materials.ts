@@ -1,5 +1,4 @@
 import { Router, type Request } from 'express';
-import path from 'node:path';
 import { z } from 'zod';
 import {
   DispositionType,
@@ -14,7 +13,6 @@ import { requirePerm } from '../middleware/auth.js';
 import { logActivity, recordStatusChange } from '../lib/audit.js';
 import { optionalDate, optionalString, pagination, param, q } from '../lib/http.js';
 import { badRequest, blocked, conflict, forbidden, notFound, type MissingCondition } from '../lib/errors.js';
-import { ALLOWED_EXT, ALLOWED_MIME, storage } from '../lib/storage.js';
 import { formOnly } from '../lib/upload.js';
 import { assertReferenceableVersion, SIGN_ROLES } from '../lib/documents.js';
 import { dateRange, type ReportFilter } from '../lib/progress.js';
@@ -53,33 +51,6 @@ function parsePayload(req: Request): unknown {
   }
 }
 
-function checkFiles(files: Express.Multer.File[]) {
-  for (const f of files) {
-    if (!ALLOWED_EXT.has(path.extname(f.originalname).toLowerCase()) || !ALLOWED_MIME.has(f.mimetype)) throw badRequest(`Định dạng không được hỗ trợ: ${f.originalname}`);
-  }
-}
-
-/** Ghi file trước transaction; trả về hàm tạo bản ghi Attachment trong transaction và hàm dọn file khi lỗi. */
-async function stageFiles(files: Express.Multer.File[]) {
-  checkFiles(files);
-  const stored: { file: Express.Multer.File; key: string }[] = [];
-  for (const file of files) stored.push({ file, key: await storage.put(file.buffer, file.originalname) });
-  return {
-    async save(tx: Tx, projectId: string, entityType: string, entityId: string, kind: string, userId: string) {
-      const ids: string[] = [];
-      for (const s of stored) {
-        const a = await tx.attachment.create({
-          data: { projectId, entityType, entityId, kind, fileName: s.file.originalname, mimeType: s.file.mimetype, size: s.file.size, storageKey: s.key, createdById: userId },
-        });
-        ids.push(a.id);
-      }
-      return ids;
-    },
-    async cleanup() {
-      await Promise.all(stored.map((s) => storage.remove(s.key).catch(() => undefined)));
-    },
-  };
-}
 
 async function loadInspection(req: Request, id: string) {
   const insp = await prisma.materialInspection.findFirst({ where: { id, projectId: req.ctx!.project.id } });
@@ -115,7 +86,6 @@ async function setStatus<F extends 'inspectionStatus' | 'signStatus' | 'approval
   to: string,
   extra: Prisma.MaterialInspectionUpdateManyMutationInput = {},
   note?: string | null,
-  attachmentId?: string | null,
 ) {
   const from = insp[field];
   const r = await tx.materialInspection.updateMany({
@@ -123,7 +93,7 @@ async function setStatus<F extends 'inspectionStatus' | 'signStatus' | 'approval
     data: { [field]: to, updatedById: req.user!.id, ...extra },
   });
   if (r.count === 0) throw conflict('Phiếu vừa được người khác cập nhật. Vui lòng tải lại trang.');
-  if (from !== to) await recordStatusChange(req, { projectId: insp.projectId, entityType: ENTITY, entityId: insp.id, field, from, to, note, attachmentId }, tx);
+  if (from !== to) await recordStatusChange(req, { projectId: insp.projectId, entityType: ENTITY, entityId: insp.id, field, from, to, note }, tx);
 }
 
 /** Tính lại trạng thái ký từ các chữ ký còn hiệu lực; đóng tham chiếu khi đã ký đủ. */
@@ -607,9 +577,7 @@ materialsRouter.post('/dispositions/:did/confirm', formOnly, async (req, res) =>
   assertActive(disp.line.inspection);
   if (disp.status !== 'PROPOSED') throw conflict(`Hướng xử lý đang ở trạng thái ${disp.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Đã huỷ'}`);
   const body = confirmSchema.parse(parsePayload(req));
-  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   await checkReplacement(req, body.replacementInspectionId, disp.line.inspectionId);
-  const staged = await stageFiles(files);
   const result = await prisma
     .$transaction(async (tx) => {
       const g = await tx.disposition.updateMany({
@@ -625,15 +593,9 @@ materialsRouter.post('/dispositions/:did/confirm', formOnly, async (req, res) =>
         },
       });
       if (g.count === 0) throw conflict('Hướng xử lý vừa được người khác cập nhật');
-      const ids = await staged.save(tx, disp.projectId, 'disposition', disp.id, 'APPROVED', req.user!.id);
-      if (ids[0]) await tx.disposition.update({ where: { id: disp.id }, data: { attachmentId: ids[0] } });
-      await recordStatusChange(req, { projectId: disp.projectId, entityType: 'disposition', entityId: disp.id, field: 'status', from: 'PROPOSED', to: 'CONFIRMED', note: `${DISPOSITION_LABEL[disp.type]} ${disp.quantity} — ${disp.line.materialName}`, attachmentId: ids[0] }, tx);
+      await recordStatusChange(req, { projectId: disp.projectId, entityType: 'disposition', entityId: disp.id, field: 'status', from: 'PROPOSED', to: 'CONFIRMED', note: `${DISPOSITION_LABEL[disp.type]} ${disp.quantity} — ${disp.line.materialName}` }, tx);
       await logActivity(req, { action: 'CONFIRM', entityType: 'disposition', entityId: disp.id, summary: `Xác nhận ${DISPOSITION_LABEL[disp.type]} ${disp.quantity} cho ${disp.line.materialName} (phiếu ${disp.line.inspection.code})` }, tx);
       return tx.disposition.findUniqueOrThrow({ where: { id: disp.id } });
-    })
-    .catch(async (e) => {
-      await staged.cleanup();
-      throw e;
     });
   res.json(result);
 });
@@ -746,20 +708,14 @@ materialsRouter.post('/material-inspections/:id/signatures', requirePerm('INSPEC
   const data = signatureSchema.parse(parsePayload(req));
   if (!data.signedAt) throw badRequest('Nhập ngày ký');
   if (insp.signStatus === 'NOT_CREATED') throw blocked('Chưa lập biên bản', [{ code: 'noMinutes', message: 'Lập biên bản trước khi ghi nhận chữ ký', link: link(insp.id) }]);
-  const staged = await stageFiles(req.file ? [req.file] : []);
   const r = await prisma
     .$transaction(async (tx) => {
-      const ids = await staged.save(tx, insp.projectId, ENTITY, insp.id, 'MINUTES', req.user!.id);
       const s = await tx.signature.create({
-        data: { projectId: insp.projectId, entityType: ENTITY, entityId: insp.id, signerName: data.signerName, organization: data.organization ?? null, signRole: data.signRole, signedAt: data.signedAt!, method: data.method, note: data.note ?? null, attachmentId: ids[0] ?? null, recordedById: req.user!.id },
+        data: { projectId: insp.projectId, entityType: ENTITY, entityId: insp.id, signerName: data.signerName, organization: data.organization ?? null, signRole: data.signRole, signedAt: data.signedAt!, method: data.method, note: data.note ?? null, recordedById: req.user!.id },
       });
       const status = await recomputeSignStatus(req, tx, insp.id);
       await logActivity(req, { action: 'SIGN', entityType: ENTITY, entityId: insp.id, summary: `Ghi nhận chữ ký ${data.signerName} (${SIGN_ROLES[data.signRole] ?? data.signRole}) — biên bản ${insp.minutesNo}`, after: data }, tx);
       return { signature: s, signStatus: status };
-    })
-    .catch(async (e) => {
-      await staged.cleanup();
-      throw e;
     });
   res.status(201).json(r);
 });
@@ -806,21 +762,14 @@ materialsRouter.post('/material-inspections/:id/supervisor-result', requirePerm(
   const insp = await loadInspection(req, param(req, 'id'));
   assertActive(insp);
   const body = supervisorSchema.parse(parsePayload(req));
-  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (insp.approvalStatus !== 'SUBMITTED') throw conflict('Phiếu chưa ở trạng thái Đã trình tư vấn');
   const missing: MissingCondition[] = [];
   if (body.result === 'REJECTED' && !body.note) missing.push({ code: 'note', message: 'Ghi nội dung tư vấn không chấp nhận' });
   if (missing.length) throw blocked('Chưa đủ điều kiện ghi nhận kết quả tư vấn', missing);
-  const staged = await stageFiles(files);
   await prisma
     .$transaction(async (tx) => {
-      const ids = await staged.save(tx, insp.projectId, ENTITY, insp.id, 'APPROVED', req.user!.id);
-      await setStatus(req, tx, insp, 'approvalStatus', body.result, { supervisorResultAt: body.resultAt ?? new Date(), supervisorResultBy: body.resultBy, supervisorNote: body.note ?? null }, body.note ?? null, ids[0]);
+      await setStatus(req, tx, insp, 'approvalStatus', body.result, { supervisorResultAt: body.resultAt ?? new Date(), supervisorResultBy: body.resultBy, supervisorNote: body.note ?? null }, body.note ?? null);
       await logActivity(req, { action: 'CONFIRM', entityType: ENTITY, entityId: insp.id, summary: `Ghi nhận kết quả tư vấn phiếu ${insp.code}: ${body.result === 'ACCEPTED' ? 'xác nhận đạt' : 'không chấp nhận'}`, after: body }, tx);
-    })
-    .catch(async (e) => {
-      await staged.cleanup();
-      throw e;
     });
   res.json(await prisma.materialInspection.findUniqueOrThrow({ where: { id: insp.id } }));
 });

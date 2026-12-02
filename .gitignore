@@ -5,3 +5,4 @@ server/storage/
 *.log
 storage-test/
 *.tsbuildinfo
+backups/

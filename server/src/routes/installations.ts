@@ -7,7 +7,7 @@ import { logActivity, recordStatusChange } from '../lib/audit.js';
 import { optionalDate, optionalString, pagination, param, q } from '../lib/http.js';
 import { badRequest, blocked, conflict, forbidden, notFound, type MissingCondition } from '../lib/errors.js';
 import { formOnly } from '../lib/upload.js';
-import { parsePayload, stageFiles } from '../lib/requestFiles.js';
+import { parsePayload } from '../lib/requestFiles.js';
 import { assertReferenceableVersion, SIGN_ROLES } from '../lib/documents.js';
 import { signStatusFrom } from '../lib/materialWorkflow.js';
 import { RESOLVED_STATUSES } from '../lib/defectWorkflow.js';
@@ -748,7 +748,6 @@ installationsRouter.post('/inspection-rounds/:rid/supervisor-result', requirePer
   if (r.kind !== 'SUPERVISOR') throw badRequest('Đây không phải lần ghi nhận kết quả tư vấn');
   if (r.result !== 'PENDING') throw conflict('Đã ghi nhận kết quả tư vấn cho lần này');
   const body = supervisorSchema.parse(parsePayload(req));
-  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   const missing: MissingCondition[] = [];
   if (!r.inspection.submittedAt) missing.push({ code: 'notSubmitted', message: 'Phiếu chưa trình tư vấn', link: link(r.inspectionId) });
   if (r.position.qualityStatus !== 'SUBMITTED_TO_SUPERVISOR') missing.push({ code: 'qualityState', message: `${r.position.code}: chưa ở trạng thái Đã trình tư vấn giám sát`, link: positionLink(r.positionId) });
@@ -756,22 +755,16 @@ installationsRouter.post('/inspection-rounds/:rid/supervisor-result', requirePer
     missing.push({ code: 'noSupervisorDefect', message: 'Ghi yêu cầu của tư vấn thành lỗi (nguồn: Tư vấn giám sát) cho vị trí này trước', link: link(r.inspectionId) });
   }
   if (missing.length) throw blocked('Chưa đủ điều kiện ghi nhận kết quả tư vấn', missing);
-  const staged = await stageFiles(files);
   await prisma
     .$transaction(async (tx) => {
-      const ids = await staged.save(tx, r.projectId, ENTITY, r.inspectionId, 'APPROVED', req.user!.id);
       const g = await tx.inspectionRound.updateMany({
         where: { id: r.id, result: 'PENDING' },
         data: { result: body.result, note: body.note ?? null, concludedById: req.user!.id, concludedByName: req.user!.fullName, concludedAt: new Date() },
       });
       if (g.count === 0) throw conflict('Kết quả tư vấn vừa được ghi nhận');
       await setQuality(req, tx, r.position, body.result === 'PASS' ? 'SUPERVISOR_PASSED' : 'SUPERVISOR_REQUESTED_FIX', `Kết quả tư vấn (phiếu ${r.inspection.code})${body.note ? `: ${body.note}` : ''}`);
-      await recordStatusChange(req, { projectId: r.projectId, entityType: ENTITY, entityId: r.inspectionId, field: `supervisor:${r.position.code}`, from: 'PENDING', to: body.result, note: body.note, attachmentId: ids[0] }, tx);
+      await recordStatusChange(req, { projectId: r.projectId, entityType: ENTITY, entityId: r.inspectionId, field: `supervisor:${r.position.code}`, from: 'PENDING', to: body.result, note: body.note }, tx);
       await logActivity(req, { action: 'CONFIRM', entityType: 'inspection_round', entityId: r.id, summary: `Ghi nhận kết quả tư vấn ${r.position.code}: ${body.result === 'PASS' ? 'Đạt' : 'Yêu cầu khắc phục'}` }, tx);
-    })
-    .catch(async (e) => {
-      await staged.cleanup();
-      throw e;
     });
   res.json({ ok: true });
 });
@@ -872,20 +865,14 @@ installationsRouter.post('/installation-inspections/:id/signatures', requirePerm
   const data = signatureSchema.parse(parsePayload(req));
   if (!data.signedAt) throw badRequest('Nhập ngày ký');
   if (insp.signStatus === 'NOT_CREATED') throw blocked('Chưa lập biên bản', [{ code: 'noMinutes', message: 'Lập biên bản trước khi ghi nhận chữ ký', link: link(insp.id) }]);
-  const staged = await stageFiles(req.file ? [req.file] : []);
   const out = await prisma
     .$transaction(async (tx) => {
-      const ids = await staged.save(tx, insp.projectId, ENTITY, insp.id, 'MINUTES', req.user!.id);
       const s = await tx.signature.create({
-        data: { projectId: insp.projectId, entityType: ENTITY, entityId: insp.id, signerName: data.signerName, organization: data.organization ?? null, signRole: data.signRole, signedAt: data.signedAt!, method: data.method, note: data.note ?? null, attachmentId: ids[0] ?? null, recordedById: req.user!.id },
+        data: { projectId: insp.projectId, entityType: ENTITY, entityId: insp.id, signerName: data.signerName, organization: data.organization ?? null, signRole: data.signRole, signedAt: data.signedAt!, method: data.method, note: data.note ?? null, recordedById: req.user!.id },
       });
       const status = await recomputeSigns(req, tx, insp.id);
       await logActivity(req, { action: 'SIGN', entityType: ENTITY, entityId: insp.id, summary: `Ghi nhận chữ ký ${data.signerName} (${SIGN_ROLES[data.signRole] ?? data.signRole}) — biên bản ${insp.minutesNo}`, after: data }, tx);
       return { signature: s, signStatus: status };
-    })
-    .catch(async (e) => {
-      await staged.cleanup();
-      throw e;
     });
   res.status(201).json(out);
 });

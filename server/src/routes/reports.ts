@@ -43,13 +43,14 @@ reportsRouter.get('/reports/matrix', async (req, res) => {
       include: { floors: { orderBy: [{ sortOrder: 'desc' }, { code: 'desc' }], select: { id: true, code: true, name: true, sortOrder: true } } },
       orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
     }),
-    prisma.productPosition.findMany({ where: positionScope(projectId, { ...f, floorId: undefined }), select: { floorId: true, siteStatus: true, constructionStatus: true, qualityStatus: true, signStatus: true } }),
+    // Gom theo (tầng × 4 nhóm trạng thái) trong database — vài trăm tổ hợp thay vì tải từng vị trí
+    prisma.productPosition.groupBy({ by: ['floorId', 'siteStatus', 'constructionStatus', 'qualityStatus', 'signStatus'], where: positionScope(projectId, { ...f, floorId: undefined }), _count: true }),
   ]);
   const byFloor = new Map<string, Record<string, number>>();
   for (const p of positions) {
     const m = byFloor.get(p.floorId) ?? {};
     const k = progressOf(p);
-    m[k] = (m[k] ?? 0) + 1;
+    m[k] = (m[k] ?? 0) + p._count;
     byFloor.set(p.floorId, m);
   }
   res.json({
@@ -101,13 +102,42 @@ reportsRouter.get('/reports/floor/:floorId', async (req, res) => {
 
 // ═════════════════════ Xuất Excel (đúng danh sách đang lọc) ═════════════════════
 
+/**
+ * Bảng tra tên của dự án (Block, tầng, khu, loại sản phẩm, danh mục, đơn vị, người dùng — chỉ vài trăm dòng),
+ * tải một lần rồi ghép trong bộ nhớ. Thay cho include lồng nhau: với 5.760 vị trí, include mất ~1,5 giây,
+ * còn đọc cột thường + bảng tra chỉ ~0,3 giây (đo bằng scripts/bench.ts).
+ */
+async function lookups(projectId: string) {
+  const [blocks, floors, areas, products, categories, orgs, users] = await Promise.all([
+    prisma.block.findMany({ where: { projectId }, select: { id: true, code: true } }),
+    prisma.floor.findMany({ where: { projectId }, select: { id: true, code: true } }),
+    prisma.area.findMany({ where: { projectId }, select: { id: true, code: true } }),
+    prisma.productType.findMany({ where: { projectId }, select: { id: true, code: true, workItem: { select: { name: true } } } }),
+    prisma.category.findMany({ select: { id: true, code: true, name: true } }),
+    prisma.organization.findMany({ select: { id: true, name: true } }),
+    prisma.user.findMany({ select: { id: true, fullName: true } }),
+  ]);
+  const code = (xs: { id: string; code: string }[]) => new Map(xs.map((x) => [x.id, x.code]));
+  return {
+    block: code(blocks),
+    floor: code(floors),
+    area: code(areas),
+    product: new Map(products.map((x) => [x.id, { code: x.code, workItem: x.workItem.name }])),
+    category: new Map(categories.map((x) => [x.id, x])),
+    org: new Map(orgs.map((x) => [x.id, x.name])),
+    user: new Map(users.map((x) => [x.id, x.fullName])),
+  };
+}
+
 reportsRouter.get('/exports/positions.xlsx', requirePerm('REPORT_VIEW'), async (req, res) => {
-  const rows = await prisma.productPosition.findMany({
-    where: positionWhere(req),
-    include: { block: true, floor: true, area: true, productType: { include: { workItem: true } } },
-    orderBy: [{ block: { sortOrder: 'asc' } }, { floor: { sortOrder: 'asc' } }, { area: { sortOrder: 'asc' } }, { code: 'asc' }],
-    take: MAX_EXPORT_ROWS,
-  });
+  const [rows, L] = await Promise.all([
+    prisma.productPosition.findMany({
+      where: positionWhere(req),
+      orderBy: [{ block: { sortOrder: 'asc' } }, { floor: { sortOrder: 'asc' } }, { area: { sortOrder: 'asc' } }, { code: 'asc' }],
+      take: MAX_EXPORT_ROWS,
+    }),
+    lookups(req.ctx!.project.id),
+  ]);
   await sendWorkbook(req, res, `vi-tri-${req.ctx!.project.code}-${stamp()}.xlsx`, [
     {
       name: 'Vị trí',
@@ -131,12 +161,12 @@ reportsRouter.get('/exports/positions.xlsx', requirePerm('REPORT_VIEW'), async (
       ],
       rows: rows.map((p) => ({
         code: p.code,
-        block: p.block.code,
-        floor: p.floor.code,
-        area: p.area.code,
+        block: L.block.get(p.blockId),
+        floor: L.floor.get(p.floorId),
+        area: L.area.get(p.areaId),
         axis: p.axis,
-        product: p.productType.code,
-        workItem: p.productType.workItem.name,
+        product: L.product.get(p.productTypeId)?.code,
+        workItem: L.product.get(p.productTypeId)?.workItem,
         designSize: p.designSize,
         site: SITE[p.siteStatus],
         construction: CONSTRUCTION[p.constructionStatus],
@@ -317,12 +347,15 @@ reportsRouter.get('/exports/installation-inspections.xlsx', requirePerm('REPORT_
 });
 
 reportsRouter.get('/exports/defects.xlsx', requirePerm('REPORT_VIEW'), async (req, res) => {
-  const rows = await prisma.defect.findMany({
-    where: defectWhere(req),
-    include: { position: { include: { block: true, floor: true, area: true, productType: { include: { workItem: true } } } }, type: true, severity: true, responsibleOrg: true, assignee: { select: { fullName: true } } },
-    orderBy: [{ position: { block: { sortOrder: 'asc' } } }, { position: { floor: { sortOrder: 'asc' } } }, { code: 'asc' }],
-    take: MAX_EXPORT_ROWS,
-  });
+  const [rows, L] = await Promise.all([
+    prisma.defect.findMany({
+      where: defectWhere(req),
+      include: { position: { select: { code: true, blockId: true, floorId: true, areaId: true, productTypeId: true } } },
+      orderBy: [{ position: { block: { sortOrder: 'asc' } } }, { position: { floor: { sortOrder: 'asc' } } }, { code: 'asc' }],
+      take: MAX_EXPORT_ROWS,
+    }),
+    lookups(req.ctx!.project.id),
+  ]);
   await sendWorkbook(req, res, `loi-${req.ctx!.project.code}-${stamp()}.xlsx`, [
     {
       name: 'Lỗi',
@@ -353,21 +386,21 @@ reportsRouter.get('/exports/defects.xlsx', requirePerm('REPORT_VIEW'), async (re
       rows: rows.map((x) => ({
         code: x.code,
         position: x.position.code,
-        block: x.position.block.code,
-        floor: x.position.floor.code,
-        area: x.position.area.code,
-        workItem: x.position.productType.workItem.name,
+        block: L.block.get(x.position.blockId),
+        floor: L.floor.get(x.position.floorId),
+        area: L.area.get(x.position.areaId),
+        workItem: L.product.get(x.position.productTypeId)?.workItem,
         description: x.description,
         locationNote: x.locationNote,
-        type: x.type?.name,
-        severity: x.severity.name,
+        type: x.typeId ? L.category.get(x.typeId)?.name : null,
+        severity: L.category.get(x.severityId)?.name,
         source: SOURCE_LABEL[x.source],
         status: DEFECT_STATUS_LABEL[x.status],
         detectedAt: d(x.detectedAt),
         dueDate: d(x.dueDate),
         overdue: isOverdue(x) ? 'Có' : '',
-        responsible: x.responsibleOrg?.name ?? x.responsibleText,
-        assignee: x.assignee?.fullName,
+        responsible: (x.responsibleOrgId && L.org.get(x.responsibleOrgId)) || x.responsibleText,
+        assignee: x.assigneeId ? L.user.get(x.assigneeId) : null,
         fixMeasure: x.fixMeasure,
         fixCount: x.fixCount,
         blocks: x.blocksSubmission ? 'Có' : '',
